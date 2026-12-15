@@ -10,7 +10,7 @@ TinyGate 网关的 Flutter 配网客户端（Android / iOS）：扫描网关 OLE
 - **BLE 自动连接**：根据令牌前缀匹配 `TinyGate-xxxx` 广播（例如 `fe0b-43` → `TinyGate-fe0b`），校验 GATT 服务 `6f1a0001-...` 与三个特征，订阅状态通知。Android 使用 legacy scan 以兼容 ESP32-C6 的 legacy 广播；扫描不传原生 `ScanFilter`（避免部分机型丢弃 scan response 或 128-bit 服务 UUID），统一在 Dart 侧过滤，并在等待页显示附近扫描到的设备数量/名称方便排查。
 - **Wi-Fi 配网**：校验 SSID（1–32 字节）与密码（0 或 8–63 字节）后写入 `6f1a0002-...`，实时展示 `connecting / online / failed` 状态与网关 IP；成功后提示二维码已撤下。
 - **BLE 终端便捷接入与控制**：BLE 连接网关后，点「扫描附近设备」向 `6f1a0004-...` 写入 `scan`，网关扫描附近的兼容传感器/控制器并通过状态通知返回名称、地址、地址类型、角色与 RSSI；App 列表展示结果，点选设备即可让网关连接并实时显示 `连接中 / 已连接 / 已断开 / 连接失败`。已连接的 TinyGate BLE 控制器会展示亮度滑块（`brightness <address> <0..100>`），网关写入 S3 亮度特征并等待 Indicate 回执后显示「已同步」。保留「手动输入蓝牙地址」作为兜底（`TerminalAddSheet`）。
-- **局域网发现与管理**：首页通过 mDNS（`_tinygate._tcp`）自动发现同一 Wi-Fi 下已配网的网关；点击进入管理页，读取 `/api/v1/info` 与 `/api/v1/devices`，展示网关 IP/固件/Zigbee 状态与动态传感器属性（每 3 秒刷新），若设备上报 `power` 布尔属性则提供开关控制（`POST /api/v1/commands`）。
+- **局域网发现与管理**：首页通过 mDNS（`_tinygate._tcp`）自动发现同一 Wi-Fi 下已配网的网关；点击进入管理页，读取 `/api/v1/info` 与 `/api/v1/devices`，展示网关 IP/固件/Zigbee 状态与动态设备属性（每 3 秒刷新），同时显示 Zigbee 与 BLE 设备（BLE 控制器展示 `brightness` 亮度读数）；若设备上报 `power` 布尔属性则提供开关控制（`POST /api/v1/commands`）。
 - **状态页视觉**：深空极光背景、磨砂玻璃卡片、自定义雷达动画、三步进度条、Plus Jakarta Sans + JetBrains Mono 字体（随包内置，无运行时字体下载），适配小屏 / 大屏 / 横屏、系统大字体与“减少动态效果”。
 
 ## 目录

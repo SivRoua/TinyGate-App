@@ -120,6 +120,9 @@ class ManagedDevice {
   final bool online;
   final List<ManagedEndpoint> endpoints;
 
+  bool get isBle => deviceId.startsWith('ble_');
+  String get protocolLabel => isBle ? 'BLE 设备' : 'Zigbee 设备';
+
   static ManagedDevice fromJson(Map<String, dynamic> json) {
     final rawEndpoints = json['endpoints'];
     final endpoints = <ManagedEndpoint>[];
@@ -144,10 +147,7 @@ class ManagedDevice {
 }
 
 class GatewayManagementSnapshot {
-  const GatewayManagementSnapshot({
-    required this.info,
-    required this.devices,
-  });
+  const GatewayManagementSnapshot({required this.info, required this.devices});
 
   final GatewayInfo info;
   final List<ManagedDevice> devices;
@@ -161,9 +161,7 @@ class GatewayManagementSnapshot {
     if (rawDevices is List) {
       for (final item in rawDevices) {
         if (item is Map) {
-          devices.add(
-            ManagedDevice.fromJson(Map<String, dynamic>.from(item)),
-          );
+          devices.add(ManagedDevice.fromJson(Map<String, dynamic>.from(item)));
         }
       }
     }

@@ -100,9 +100,8 @@ class _ManagementScreenState extends State<ManagementScreen> {
       await _load(silent: true);
     } on ManagementApiException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error.message)),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
     } finally {
       if (mounted) setState(() => _sendingCommand = false);
     }
@@ -280,14 +279,13 @@ class _ManagementScreenState extends State<ManagementScreen> {
                   _DeviceCard(
                     device: devices[index],
                     busy: _sendingCommand,
-                    onTogglePower:
-                        (endpoint, value) => unawaited(
-                          _sendPower(
-                            device: devices[index],
-                            endpoint: endpoint,
-                            power: value,
-                          ),
-                        ),
+                    onTogglePower: (endpoint, value) => unawaited(
+                      _sendPower(
+                        device: devices[index],
+                        endpoint: endpoint,
+                        power: value,
+                      ),
+                    ),
                   ),
                   if (index != devices.length - 1) const SizedBox(height: 12),
                 ],
@@ -295,11 +293,7 @@ class _ManagementScreenState extends State<ManagementScreen> {
               const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.sync_rounded,
-                    size: 14,
-                    color: AppColors.muted,
-                  ),
+                  Icon(Icons.sync_rounded, size: 14, color: AppColors.muted),
                   SizedBox(width: 6),
                   Text('每 3 秒自动刷新 · 局域网直连', style: AppTypography.caption),
                 ],
@@ -490,13 +484,10 @@ class _NoDevicesCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          Text(
-            '网关还没有发现设备',
-            style: AppTypography.title.copyWith(fontSize: 15),
-          ),
+          Text('网关还没有发现设备', style: AppTypography.title.copyWith(fontSize: 15)),
           const SizedBox(height: 4),
           const Text(
-            '让 Zigbee 传感器入网并上报数据后，这里会自动显示它的属性。',
+            '让 Zigbee 传感器入网或通过 BLE 连接控制器后，这里会自动显示它的属性。',
             textAlign: TextAlign.center,
             style: AppTypography.caption,
           ),
@@ -536,8 +527,10 @@ class _DeviceCard extends StatelessWidget {
                     color: AppColors.cyan.withValues(alpha: 0.22),
                   ),
                 ),
-                child: const Icon(
-                  Icons.sensors_rounded,
+                child: Icon(
+                  device.isBle
+                      ? Icons.bluetooth_rounded
+                      : Icons.sensors_rounded,
                   color: AppColors.cyan,
                   size: 21,
                 ),
@@ -548,7 +541,7 @@ class _DeviceCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Zigbee 设备',
+                      device.protocolLabel,
                       style: AppTypography.title.copyWith(fontSize: 14.5),
                     ),
                     const SizedBox(height: 2),
@@ -589,7 +582,11 @@ class _DeviceCard extends StatelessWidget {
                     ),
                   ),
                 ),
-              for (var index = 0; index < endpoint.properties.length; index++) ...[
+              for (
+                var index = 0;
+                index < endpoint.properties.length;
+                index++
+              ) ...[
                 _PropertyRow(
                   property: endpoint.properties[index],
                   endpoint: endpoint,
@@ -625,6 +622,7 @@ class _PropertyRow extends StatelessWidget {
       'temperature' => Icons.thermostat_rounded,
       'humidity' => Icons.water_drop_rounded,
       'illuminance' => Icons.light_mode_rounded,
+      'brightness' => Icons.brightness_6_rounded,
       'power' => Icons.power_settings_new_rounded,
       _ => Icons.sensors_rounded,
     };
