@@ -72,6 +72,17 @@
 	<string>用于通过低功耗蓝牙连接 TinyGate 网关，完成本地配网与 BLE 终端接入。</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>用于通过低功耗蓝牙连接 TinyGate 网关完成本地配网。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于在局域网内发现并管理已经配网的 TinyGate 网关。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_tinygate._tcp</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
 	<key>UIStatusBarStyle</key>

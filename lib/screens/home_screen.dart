@@ -7,6 +7,7 @@ import '../widgets/app_buttons.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/aurora_background.dart';
 import '../widgets/glass_card.dart';
+import '../widgets/lan_gateway_section.dart';
 import '../widgets/pill_badge.dart';
 import '../widgets/provisioning_guide.dart';
 import '../widgets/radar_illustration.dart';
@@ -132,7 +133,9 @@ class HomeScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 28),
+                        const SizedBox(height: 26),
+                        const LanGatewaySection(),
+                        const SizedBox(height: 26),
                         const Text('配网前请确认', style: AppTypography.title),
                         const SizedBox(height: 12),
                         const _PrepItem(

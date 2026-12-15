@@ -1,0 +1,117 @@
+import 'dart:convert';
+import 'dart:io';
+
+import '../models/management_snapshot.dart';
+
+class ManagementApiException implements Exception {
+  const ManagementApiException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// HTTP client for a gateway's local management API.
+class ManagementApi {
+  const ManagementApi();
+
+  Future<GatewayManagementSnapshot> fetchSnapshot(String baseUrl) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 4)
+      ..idleTimeout = const Duration(seconds: 2);
+    try {
+      final infoFuture = _getJson(client, '$baseUrl/info');
+      final devicesFuture = _getJson(client, '$baseUrl/devices');
+      final info = await infoFuture;
+      final devices = await devicesFuture;
+      return GatewayManagementSnapshot.fromJson(info, devices);
+    } on ManagementApiException {
+      rethrow;
+    } catch (error) {
+      throw ManagementApiException('无法连接网关：$error');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<String?> sendSetPower({
+    required String baseUrl,
+    required String deviceId,
+    required int endpoint,
+    required bool power,
+    int timeoutMs = 5000,
+  }) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 4)
+      ..idleTimeout = const Duration(seconds: 2);
+    try {
+      final request = await client
+          .postUrl(Uri.parse('$baseUrl/commands'))
+          .timeout(const Duration(seconds: 5));
+      request.headers.contentType = ContentType.json;
+      request.write(
+        jsonEncode({
+          'device_id': deviceId,
+          'endpoint': endpoint,
+          'action': 'set_power',
+          'power': power,
+          'timeout_ms': timeoutMs,
+        }),
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 6),
+      );
+      final body = await response.transform(utf8.decoder).join();
+      if (response.statusCode != 202 && response.statusCode != 200) {
+        throw ManagementApiException(
+          _errorMessage(body) ?? '网关拒绝指令（HTTP ${response.statusCode}）',
+        );
+      }
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['command_id'] is String) {
+        return decoded['command_id'] as String;
+      }
+      return null;
+    } on ManagementApiException {
+      rethrow;
+    } catch (error) {
+      throw ManagementApiException('发送控制指令失败：$error');
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<Map<String, dynamic>> _getJson(HttpClient client, String url) async {
+    final request = await client
+        .getUrl(Uri.parse(url))
+        .timeout(const Duration(seconds: 5));
+    request.headers.set(HttpHeaders.connectionHeader, 'close');
+    final response = await request.close().timeout(
+      const Duration(seconds: 6),
+    );
+    final body = await response.transform(utf8.decoder).join();
+    if (response.statusCode != 200) {
+      throw ManagementApiException(
+        _errorMessage(body) ?? '请求失败（HTTP ${response.statusCode}）',
+      );
+    }
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) {
+      throw const ManagementApiException('网关返回了无效的 JSON');
+    }
+    return Map<String, dynamic>.from(decoded);
+  }
+
+  String? _errorMessage(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map && decoded['error'] is Map) {
+        final error = decoded['error'] as Map;
+        final message = error['message'];
+        if (message is String && message.isNotEmpty) return message;
+      }
+    } catch (_) {}
+    return null;
+  }
+}

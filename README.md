@@ -10,6 +10,7 @@ TinyGate 网关的 Flutter 配网客户端（Android / iOS）：扫描网关 OLE
 - **BLE 自动连接**：根据令牌前缀匹配 `TinyGate-xxxx` 广播（例如 `fe0b-43` → `TinyGate-fe0b`），校验 GATT 服务 `6f1a0001-...` 与三个特征，订阅状态通知。Android 使用 legacy scan 以兼容 ESP32-C6 的 legacy 广播；扫描不传原生 `ScanFilter`（避免部分机型丢弃 scan response 或 128-bit 服务 UUID），统一在 Dart 侧过滤，并在等待页显示附近扫描到的设备数量/名称方便排查。
 - **Wi-Fi 配网**：校验 SSID（1–32 字节）与密码（0 或 8–63 字节）后写入 `6f1a0002-...`，实时展示 `connecting / online / failed` 状态与网关 IP；成功后提示二维码已撤下。
 - **BLE 终端接入**：Wi-Fi 联网后解锁，选择传感器 / 控制器、输入 12 位十六进制地址与 `public` / `random` 类型，写入 `6f1a0004-...` 并展示网关回执（`connecting / failed / invalid`）。
+- **局域网发现与管理**：首页通过 mDNS（`_tinygate._tcp`）自动发现同一 Wi-Fi 下已配网的网关；点击进入管理页，读取 `/api/v1/info` 与 `/api/v1/devices`，展示网关 IP/固件/Zigbee 状态与动态传感器属性（每 3 秒刷新），若设备上报 `power` 布尔属性则提供开关控制（`POST /api/v1/commands`）。
 - **状态页视觉**：深空极光背景、磨砂玻璃卡片、自定义雷达动画、三步进度条、Plus Jakarta Sans + JetBrains Mono 字体（随包内置，无运行时字体下载），适配小屏 / 大屏 / 横屏、系统大字体与“减少动态效果”。
 
 ## 目录
@@ -21,12 +22,17 @@ lib/
     provisioning_code.dart       二维码载荷解析、BLE 名匹配
     provisioning_protocol.dart   UUID、校验、指令构造、状态 JSON 解析
     terminal_binding.dart        终端类型 / 地址类型 / 绑定状态
+    lan_gateway.dart             mDNS 服务记录 → 网关访问地址
+    management_snapshot.dart     管理 API 的 info / devices DTO 解析
   services/
     ble_provisioning_service.dart BLE 会话状态机（扫描→连接→订阅→写入→回执）
+    lan_discovery_service.dart    mDNS/NSD 发现已配网网关
+    management_api.dart          局域网管理 HTTP 客户端
   screens/
-    home_screen.dart             首页、手动输入、配网指引
+    home_screen.dart             首页、手动输入、配网指引、局域网网关入口
     scanner_screen.dart          扫码页（相机 + 取景框遮罩 + 权限错误页）
     setup_screen.dart            配网工作台（连接状态、Wi-Fi、终端）
+    management_screen.dart       网关状态与已接入设备管理页
   widgets/                       玻璃卡片、按钮、雷达、进度、弹层等
   theme/app_theme.dart           语义色板与字体
 android/ ios/                    平台工程与权限声明
@@ -58,6 +64,9 @@ flutter build apk --release # 输出 build/app/outputs/flutter-apk/app-release.a
 - [`mobile_scanner`](https://pub.dev/packages/mobile_scanner)（BSD-3-Clause）：二维码扫描与 `analyzeImage` 静态图解码。
 - [`image_picker`](https://pub.dev/packages/image_picker)（BSD-3-Clause）：从相册选择二维码图片。
 - [`permission_handler`](https://pub.dev/packages/permission_handler)（MIT）：Android ≤12 读取相册所需的存储权限请求。
+- [`nsd`](https://pub.dev/packages/nsd)（MIT）：系统 DNS-SD / mDNS 发现 `_tinygate._tcp` 服务。
+
+Android 权限还包含 `INTERNET`、`ACCESS_NETWORK_STATE`、`CHANGE_WIFI_MULTICAST_STATE`，并开启 `usesCleartextTraffic` 以访问局域网 `http://<ip>:8080`（无 TLS，仅同网段使用）。iOS 配置了 `NSLocalNetworkUsageDescription`、`NSBonjourServices`（`_tinygate._tcp`）与 `NSAllowsLocalNetworking`。
 
 ## 验证状态
 
@@ -68,4 +77,5 @@ flutter build apk --release # 输出 build/app/outputs/flutter-apk/app-release.a
 - **PHK110（Android 16 / API 36）实机**：扫码识别二维码 → 自动连接 BLE 网关成功（修复原生扫描过滤后）
 - **Smartisan OS（OS105）注意**：系统有独立的「手机管理 → 权限管理 → 拍照和录像」开关，默认可能把应用设为「禁止」，即使 Android 运行时相机权限已允许也会报 `Camera disabled by policy`；需将 TinyGate 改为「始终允许」。相机 5 秒内未启动时 App 会显示权限排查提示和手动输入入口。
 - **相册静态图 / 假相机路径（OS105 实机）**：用当前网关二维码生成 PNG 放入相册，扫码页点「从相册选择二维码」→ ML Kit `analyzeImage` 识别出 `tg://prov?v=1&gw=tinygate-dev&t=fe0b-51` → 自动进入配网页并连接 `TinyGate-fe0b` 显示“BLE 已连接”。
+- **局域网 mDNS 发现与管理（OS105 Android 7.1.1 实机）**：首页自动发现 `TinyGate-fe0b`（`192.168.5.227:8080`）；进入管理页显示网关 IP/端口/固件 `v0.1.0`/Zigbee 已就绪/启动计数，以及动态属性 `TEMP 21 C`、`RH 37 %RH`、`LUX 120.23 lx`，每 3 秒刷新。
 - 网关侧对应日志：`Wi-Fi credentials received (ssid 11 bytes)`、`wifi:connected with Reacher_net`、`Provisioning complete`、`terminal write: sensor AA:BB:CC:DD:EE:FF public`
