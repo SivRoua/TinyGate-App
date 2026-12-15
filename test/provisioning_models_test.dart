@@ -36,7 +36,10 @@ void main() {
         ProvisioningCode.tryParse('tg://prov?v=2&gw=tinygate-dev&t=fe0b-1'),
         isNull,
       );
-      expect(ProvisioningCode.tryParse('tg://prov?v=1&gw=tinygate-dev'), isNull);
+      expect(
+        ProvisioningCode.tryParse('tg://prov?v=1&gw=tinygate-dev'),
+        isNull,
+      );
       expect(
         ProvisioningCode.tryParse('tg://prov?v=1&gw=bad gw&t=fe0b-1'),
         isNull,
@@ -47,8 +50,10 @@ void main() {
   group('credential validation', () {
     test('accepts closed and open networks within limits', () {
       expect(
-        ProvisioningValidators.validateCredentials('Reacher_net', 'secret123')
-            .isValid,
+        ProvisioningValidators.validateCredentials(
+          'Reacher_net',
+          'secret123',
+        ).isValid,
         isTrue,
       );
       expect(
@@ -120,11 +125,12 @@ void main() {
 
   group('gateway notifications', () {
     test('parses Wi-Fi states', () {
-      final connecting = parseGatewayNotification(
-        '{"state":"connecting"}',
-      );
+      final connecting = parseGatewayNotification('{"state":"connecting"}');
       expect(connecting, isA<WifiNotification>());
-      expect((connecting as WifiNotification).state, WifiStatusState.connecting);
+      expect(
+        (connecting as WifiNotification).state,
+        WifiStatusState.connecting,
+      );
 
       final online = parseGatewayNotification(
         '{"state":"online","ip":"192.168.5.227"}',
@@ -157,11 +163,69 @@ void main() {
       );
     });
 
+    test('parses link-state receipts with optional address', () {
+      final connected = parseGatewayNotification(
+        '{"state":"terminal","result":"connected","connection":1,"address":"3C:DC:75:72:3E:EE"}',
+      ) as TerminalNotification;
+      expect(connected.result, TerminalReceiptResult.connected);
+      expect(connected.connection, 1);
+      expect(connected.address, '3C:DC:75:72:3E:EE');
+
+      final disconnected = parseGatewayNotification(
+        '{"state":"terminal","result":"disconnected","address":"3C:DC:75:72:3E:EE"}',
+      ) as TerminalNotification;
+      expect(disconnected.result, TerminalReceiptResult.disconnected);
+    });
+
+    test('parses gateway scan status and compatible device records', () {
+      final started = parseGatewayNotification(
+        '{"state":"scan","result":"started"}',
+      );
+      expect(started, isA<ScanNotification>());
+      expect((started as ScanNotification).state, ScanStatusState.started);
+
+      final complete = parseGatewayNotification(
+        '{"state":"scan","result":"complete","devices":2}',
+      ) as ScanNotification;
+      expect(complete.state, ScanStatusState.complete);
+      expect(complete.devices, 2);
+
+      final failed = parseGatewayNotification(
+        '{"state":"scan","result":"failed","reason":"busy"}',
+      ) as ScanNotification;
+      expect(failed.state, ScanStatusState.failed);
+      expect(scanFailureMessage(failed.reason), contains('稍后重试'));
+
+      final deviceNote = parseGatewayNotification(
+        '{"state":"scan_device","name":"TinyGate-LED-3ee4",'
+        '"address":"3c:dc:75:72:3e:ee","type":"public",'
+        '"role":"controller","rssi":-52}',
+      ) as ScannedDeviceNotification;
+      final device = deviceNote.device;
+      expect(device.name, 'TinyGate-LED-3ee4');
+      expect(device.address, '3C:DC:75:72:3E:EE');
+      expect(device.addressType, AddressType.public);
+      expect(device.role, TerminalRole.controller);
+      expect(device.rssi, -52);
+      expect(device.command, 'controller 3C:DC:75:72:3E:EE public');
+    });
+
     test('ignores malformed or unknown payloads', () {
       expect(parseGatewayNotification('not json'), isNull);
       expect(parseGatewayNotification('{"state":"unknown"}'), isNull);
       expect(
         parseGatewayNotification('{"state":"terminal","result":"weird"}'),
+        isNull,
+      );
+      expect(
+        parseGatewayNotification('{"state":"scan","result":"weird"}'),
+        isNull,
+      );
+      expect(
+        parseGatewayNotification(
+          '{"state":"scan_device","name":"x","address":"bad",'
+          '"type":"public","role":"controller","rssi":-50}',
+        ),
         isNull,
       );
     });

@@ -7,6 +7,14 @@ enum TerminalRole {
   final String command;
   final String label;
   final String description;
+
+  static TerminalRole? tryParse(String? value) {
+    final normalized = (value ?? '').trim().toLowerCase();
+    for (final role in TerminalRole.values) {
+      if (role.command == normalized) return role;
+    }
+    return null;
+  }
 }
 
 enum AddressType {
@@ -17,9 +25,24 @@ enum AddressType {
 
   final String command;
   final String label;
+
+  static AddressType? tryParse(String? value) {
+    final normalized = (value ?? '').trim().toLowerCase();
+    for (final type in AddressType.values) {
+      if (type.command == normalized) return type;
+    }
+    return null;
+  }
 }
 
-enum TerminalStatus { sending, connecting, failed, invalid }
+enum TerminalStatus {
+  sending,
+  connecting,
+  connected,
+  disconnected,
+  failed,
+  invalid,
+}
 
 class TerminalBinding {
   const TerminalBinding({
@@ -28,6 +51,7 @@ class TerminalBinding {
     required this.address,
     required this.addressType,
     required this.status,
+    this.deviceName,
   });
 
   final String id;
@@ -35,6 +59,10 @@ class TerminalBinding {
   final String address;
   final AddressType addressType;
   final TerminalStatus status;
+  final String? deviceName;
+
+  String get displayName =>
+      (deviceName == null || deviceName!.isEmpty) ? role.label : deviceName!;
 
   String get command => '${role.command} $address ${addressType.command}';
 
@@ -44,7 +72,29 @@ class TerminalBinding {
     address: address,
     addressType: addressType,
     status: status ?? this.status,
+    deviceName: deviceName,
   );
+}
+
+/// One compatible BLE sensor/controller reported by the gateway's scan.
+class ScannedTerminal {
+  const ScannedTerminal({
+    required this.name,
+    required this.address,
+    required this.addressType,
+    required this.role,
+    required this.rssi,
+  });
+
+  final String name;
+  final String address;
+  final AddressType addressType;
+  final TerminalRole role;
+  final int rssi;
+
+  String get id => '${addressType.command}:$address';
+
+  String get command => '${role.command} $address ${addressType.command}';
 }
 
 /// Validated input from the "add terminal" sheet.

@@ -50,11 +50,16 @@ class BleProvisioningService extends ChangeNotifier {
 
   final List<TerminalBinding> _terminals = [];
   String? _terminalBusyId;
+  final List<ScannedTerminal> _scannedDevices = [];
+  bool _scanning = false;
+  bool _scanCompleted = false;
+  String? _scanError;
 
   StreamSubscription<BleDevice>? _scanSub;
   StreamSubscription<BleConnectionChange>? _connectionSub;
   StreamSubscription<Uint8List>? _valueSub;
   Timer? _wifiTimeoutTimer;
+  Timer? _scanTimeoutTimer;
 
   int _generation = 0;
   bool _disposed = false;
@@ -77,6 +82,12 @@ class BleProvisioningService extends ChangeNotifier {
   List<TerminalBinding> get terminals => List.unmodifiable(_terminals);
   bool get terminalBusy => _terminalBusyId != null;
 
+  List<ScannedTerminal> get scannedDevices =>
+      List.unmodifiable(_scannedDevices);
+  bool get scanning => _scanning;
+  bool get scanCompleted => _scanCompleted;
+  String? get scanError => _scanError;
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -96,6 +107,7 @@ class BleProvisioningService extends ChangeNotifier {
     try {
       await _cancelSubscriptions();
       await _safeStopScan();
+      _resetScanState();
       final previousDevice = _deviceId;
       if (previousDevice != null) {
         _deviceId = null;
@@ -107,10 +119,7 @@ class BleProvisioningService extends ChangeNotifier {
       }
       if (_disposed || generation != _generation) return;
 
-      _setLink(
-        BleLinkState.scanning,
-        detail: '正在寻找 ${code.expectedBleName}',
-      );
+      _setLink(BleLinkState.scanning, detail: '正在寻找 ${code.expectedBleName}');
 
       if (!await _ensureBluetooth(generation)) return;
       if (_disposed || generation != _generation) return;
@@ -163,7 +172,8 @@ class BleProvisioningService extends ChangeNotifier {
         if (device == null) {
           _setLink(
             BleLinkState.notFound,
-            detail: '没有发现 ${code.expectedBleName}。请确认网关屏幕仍显示二维码、蓝牙已开启，并靠近网关后重试。',
+            detail:
+                '没有发现 ${code.expectedBleName}。请确认网关屏幕仍显示二维码、蓝牙已开启，并靠近网关后重试。',
           );
           return;
         }
@@ -171,10 +181,7 @@ class BleProvisioningService extends ChangeNotifier {
       } catch (error) {
         await _safeStopScan();
         if (_disposed || generation != _generation) return;
-        _setLink(
-          BleLinkState.error,
-          detail: '搜索网关失败：${_friendlyError(error)}',
-        );
+        _setLink(BleLinkState.error, detail: '搜索网关失败：${_friendlyError(error)}');
       }
     } finally {
       if (generation == _generation) _connecting = false;
@@ -201,10 +208,7 @@ class BleProvisioningService extends ChangeNotifier {
         case AvailabilityState.poweredOn:
           return true;
         case AvailabilityState.poweredOff:
-          _setLink(
-            BleLinkState.bluetoothOff,
-            detail: '请开启手机蓝牙，然后重新搜索网关。',
-          );
+          _setLink(BleLinkState.bluetoothOff, detail: '请开启手机蓝牙，然后重新搜索网关。');
           return false;
         case AvailabilityState.unauthorized:
           _setLink(
@@ -213,17 +217,11 @@ class BleProvisioningService extends ChangeNotifier {
           );
           return false;
         case AvailabilityState.unsupported:
-          _setLink(
-            BleLinkState.unsupported,
-            detail: '这台设备不支持低功耗蓝牙（BLE）。',
-          );
+          _setLink(BleLinkState.unsupported, detail: '这台设备不支持低功耗蓝牙（BLE）。');
           return false;
         case AvailabilityState.unknown:
         case AvailabilityState.resetting:
-          _setLink(
-            BleLinkState.error,
-            detail: '蓝牙正在准备中，请稍后重试。',
-          );
+          _setLink(BleLinkState.error, detail: '蓝牙正在准备中，请稍后重试。');
           return false;
       }
     } catch (error) {
@@ -245,18 +243,12 @@ class BleProvisioningService extends ChangeNotifier {
       );
       if (_disposed) return;
       if (!enabled) {
-        _setLink(
-          BleLinkState.bluetoothOff,
-          detail: '请开启蓝牙后重试。',
-        );
+        _setLink(BleLinkState.bluetoothOff, detail: '请开启蓝牙后重试。');
         return;
       }
     } catch (_) {
       if (_disposed) return;
-      _setLink(
-        BleLinkState.bluetoothOff,
-        detail: '请在系统设置中开启蓝牙，然后重新搜索网关。',
-      );
+      _setLink(BleLinkState.bluetoothOff, detail: '请在系统设置中开启蓝牙，然后重新搜索网关。');
       return;
     }
     await connect();
@@ -298,10 +290,7 @@ class BleProvisioningService extends ChangeNotifier {
 
       final service = _findService(services, ProvisioningUuids.service);
       if (service == null) {
-        await _abortConnection(
-          generation,
-          '网关缺少配网服务。请确认已烧录带 BLE 配网的固件。',
-        );
+        await _abortConnection(generation, '网关缺少配网服务。请确认已烧录带 BLE 配网的固件。');
         return;
       }
 
@@ -317,10 +306,7 @@ class BleProvisioningService extends ChangeNotifier {
         ProvisioningUuids.terminalWrite,
       );
       if (!hasWifi || !hasStatus || !hasTerminal) {
-        await _abortConnection(
-          generation,
-          '配网服务特征不完整，请检查网关固件版本。',
-        );
+        await _abortConnection(generation, '配网服务特征不完整，请检查网关固件版本。');
         return;
       }
 
@@ -337,6 +323,8 @@ class BleProvisioningService extends ChangeNotifier {
               _generation++;
               _deviceId = null;
               _cancelWifiTimeout();
+              _cancelScanTimeout();
+              _scanning = false;
               _setLink(
                 BleLinkState.disconnected,
                 detail: '与网关的连接已断开，请重新连接后继续。',
@@ -418,11 +406,77 @@ class BleProvisioningService extends ChangeNotifier {
     }
   }
 
+  /// Ask the gateway to scan for nearby compatible BLE terminals.
+  Future<bool> startScan() async {
+    final deviceId = _deviceId;
+    if (_disposed ||
+        deviceId == null ||
+        _linkState != BleLinkState.ready ||
+        _scanning) {
+      return false;
+    }
+    _cancelScanTimeout();
+    _scannedDevices.clear();
+    _scanCompleted = false;
+    _scanError = null;
+    _scanning = true;
+    _notify();
+    _scanTimeoutTimer = Timer(const Duration(seconds: 8), () {
+      if (_disposed || !_scanning) return;
+      _scanning = false;
+      _scanError = '网关扫描超时，请确认蓝牙连接后重试';
+      _notify();
+    });
+
+    try {
+      await UniversalBle.write(
+        deviceId,
+        ProvisioningUuids.service,
+        ProvisioningUuids.terminalWrite,
+        Uint8List.fromList(utf8.encode('scan')),
+        withoutResponse: false,
+        timeout: const Duration(seconds: 8),
+      );
+      return true;
+    } catch (_) {
+      _cancelScanTimeout();
+      _scanning = false;
+      _scanError = '扫描指令发送失败，请检查蓝牙连接后重试';
+      _notify();
+      return false;
+    }
+  }
+
+  /// Tap-to-connect a device returned by the gateway scan.
+  Future<TerminalBinding?> connectScannedDevice(ScannedTerminal device) {
+    if (_scanning) return Future.value(null);
+    return _addTerminal(
+      role: device.role,
+      address: device.address,
+      addressType: device.addressType,
+      deviceName: device.name,
+    );
+  }
+
   /// Send `<role> <address> <public|random>` to the terminal characteristic.
   Future<TerminalBinding?> addTerminal({
     required TerminalRole role,
     required String address,
     required AddressType addressType,
+  }) {
+    return _addTerminal(
+      role: role,
+      address: address,
+      addressType: addressType,
+      deviceName: null,
+    );
+  }
+
+  Future<TerminalBinding?> _addTerminal({
+    required TerminalRole role,
+    required String address,
+    required AddressType addressType,
+    required String? deviceName,
   }) async {
     final deviceId = _deviceId;
     if (_disposed ||
@@ -440,6 +494,7 @@ class BleProvisioningService extends ChangeNotifier {
       address: normalized,
       addressType: addressType,
       status: TerminalStatus.sending,
+      deviceName: deviceName,
     );
     _terminals.insert(0, binding);
     _terminalBusyId = binding.id;
@@ -471,10 +526,47 @@ class BleProvisioningService extends ChangeNotifier {
       case WifiNotification():
         _applyWifiNotification(notification);
       case TerminalNotification():
-        _applyTerminalReceipt(notification.result);
+        _applyTerminalReceipt(notification);
+      case ScanNotification():
+        _applyScanNotification(notification);
+      case ScannedDeviceNotification():
+        _applyScannedDevice(notification.device);
       case null:
         break;
     }
+  }
+
+  void _applyScanNotification(ScanNotification notification) {
+    switch (notification.state) {
+      case ScanStatusState.started:
+        _scanError = null;
+      case ScanStatusState.complete:
+        _cancelScanTimeout();
+        _scanning = false;
+        _scanCompleted = true;
+        _scanError = null;
+      case ScanStatusState.failed:
+        _cancelScanTimeout();
+        _scanning = false;
+        _scanCompleted = false;
+        _scanError = scanFailureMessage(notification.reason);
+    }
+    _notify();
+  }
+
+  void _applyScannedDevice(ScannedTerminal device) {
+    final index = _scannedDevices.indexWhere((item) => item.id == device.id);
+    if (index == -1) {
+      _scannedDevices.add(device);
+    } else {
+      _scannedDevices[index] = device;
+    }
+    _scannedDevices.sort((left, right) {
+      final byRssi = right.rssi.compareTo(left.rssi);
+      if (byRssi != 0) return byRssi;
+      return left.name.compareTo(right.name);
+    });
+    _notify();
   }
 
   void _applyWifiNotification(WifiNotification notification) {
@@ -497,17 +589,61 @@ class BleProvisioningService extends ChangeNotifier {
     _notify();
   }
 
-  void _applyTerminalReceipt(TerminalReceiptResult result) {
-    final id = _terminalBusyId;
-    if (id == null) return;
-    final status = switch (result) {
+  void _applyTerminalReceipt(TerminalNotification receipt) {
+    final status = switch (receipt.result) {
       TerminalReceiptResult.connecting => TerminalStatus.connecting,
+      TerminalReceiptResult.connected => TerminalStatus.connected,
+      TerminalReceiptResult.disconnected => TerminalStatus.disconnected,
       TerminalReceiptResult.failed => TerminalStatus.failed,
       TerminalReceiptResult.invalid => TerminalStatus.invalid,
     };
-    _updateTerminal(id, status);
-    _terminalBusyId = null;
+    final rawAddress = receipt.address;
+    final address = rawAddress == null
+        ? null
+        : ProvisioningValidators.normalizeAddress(rawAddress);
+    var index = -1;
+    if (address != null && address.isNotEmpty) {
+      if (_terminalBusyId != null) {
+        index = _terminals.indexWhere(
+          (terminal) =>
+              terminal.id == _terminalBusyId && terminal.address == address,
+        );
+      }
+      if (index == -1) {
+        index = _terminals.indexWhere(
+          (terminal) => terminal.address == address,
+        );
+      }
+    }
+    if (index == -1 && _terminalBusyId != null) {
+      index = _terminals.indexWhere(
+        (terminal) => terminal.id == _terminalBusyId,
+      );
+    }
+    if (index == -1) {
+      _notify();
+      return;
+    }
+    final terminal = _terminals[index];
+    _terminals[index] = terminal.copyWith(status: status);
+    if (_terminalBusyId == terminal.id &&
+        receipt.result != TerminalReceiptResult.connecting) {
+      _terminalBusyId = null;
+    }
     _notify();
+  }
+
+  void _cancelScanTimeout() {
+    _scanTimeoutTimer?.cancel();
+    _scanTimeoutTimer = null;
+  }
+
+  void _resetScanState() {
+    _cancelScanTimeout();
+    _scanning = false;
+    _scanCompleted = false;
+    _scanError = null;
+    _scannedDevices.clear();
   }
 
   void _updateTerminal(String id, TerminalStatus status) {
@@ -570,6 +706,7 @@ class BleProvisioningService extends ChangeNotifier {
     _disposed = true;
     _generation++;
     _cancelWifiTimeout();
+    _cancelScanTimeout();
     unawaited(_cancelSubscriptions());
     unawaited(_safeStopScan());
     final deviceId = _deviceId;

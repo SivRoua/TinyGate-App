@@ -62,11 +62,29 @@ class _SetupScreenState extends State<SetupScreen> {
     );
   }
 
-  Future<void> _addTerminal() async {
+  Future<void> _startScan() async {
+    if (!_service.isReady || _service.scanning || _service.terminalBusy) return;
+    final started = await _service.startScan();
+    if (!started && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('扫描指令发送失败，请检查蓝牙连接后重试')));
+    }
+  }
+
+  Future<void> _connectScanned(ScannedTerminal device) async {
+    if (_service.terminalBusy || _service.scanning) return;
+    final binding = await _service.connectScannedDevice(device);
+    if (binding == null && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('连接指令发送失败，请检查蓝牙连接后重试')));
+    }
+  }
+
+  Future<void> _addTerminalManually() async {
     if (_service.terminalBusy || !_service.isReady) return;
     final draft = await showAppSheet<TerminalDraft>(
       context: context,
-      title: '添加 BLE 终端',
+      title: '手动添加 BLE 终端',
       subtitle: '向网关下发接入指令，由网关连接该外设',
       builder: (_) => const TerminalAddSheet(),
     );
@@ -77,9 +95,8 @@ class _SetupScreenState extends State<SetupScreen> {
       addressType: draft.addressType,
     );
     if (binding == null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('终端指令发送失败，请检查蓝牙连接后重试')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('终端指令发送失败，请检查蓝牙连接后重试')));
     }
   }
 
@@ -91,7 +108,9 @@ class _SetupScreenState extends State<SetupScreen> {
     final ready = _service.isReady;
     final online = _service.wifiOnline;
     final hasAcceptedTerminal = _service.terminals.any(
-      (terminal) => terminal.status == TerminalStatus.connecting,
+      (terminal) =>
+          terminal.status == TerminalStatus.connecting ||
+          terminal.status == TerminalStatus.connected,
     );
     return [
       StepInfo(
@@ -111,7 +130,7 @@ class _SetupScreenState extends State<SetupScreen> {
         icon: Icons.sensors_rounded,
         phase: hasAcceptedTerminal
             ? StepPhase.done
-            : (online ? StepPhase.active : StepPhase.upcoming),
+            : (ready ? StepPhase.active : StepPhase.upcoming),
       ),
     ];
   }
@@ -327,8 +346,7 @@ class _SetupScreenState extends State<SetupScreen> {
         final detail = switch (link) {
           BleLinkState.connecting => '正在建立 BLE 连接，请保持手机靠近网关。',
           BleLinkState.discovering => '已找到网关，正在读取 GATT 服务与状态通知。',
-          _ =>
-            '正在寻找 ${widget.code.expectedBleName}，请确认网关屏幕显示二维码。',
+          _ => '正在寻找 ${widget.code.expectedBleName}，请确认网关屏幕显示二维码。',
         };
         return GlassCard(
           padding: const EdgeInsets.fromLTRB(20, 22, 20, 24),
@@ -407,9 +425,7 @@ class _SetupScreenState extends State<SetupScreen> {
           icon: Icons.lock_outline_rounded,
           tint: AppColors.warning,
           title: '需要蓝牙权限',
-          detail:
-              _service.linkDetail ??
-              '请在系统设置中允许本应用使用蓝牙，然后重新授权。',
+          detail: _service.linkDetail ?? '请在系统设置中允许本应用使用蓝牙，然后重新授权。',
           primaryLabel: '重新授权',
           primaryIcon: Icons.refresh_rounded,
           onPrimary: _reconnect,
@@ -433,8 +449,7 @@ class _SetupScreenState extends State<SetupScreen> {
           icon: Icons.search_off_rounded,
           tint: AppColors.cyan,
           title: '没有发现网关',
-          detail:
-              '${_service.linkDetail ?? '请确认网关屏幕仍显示二维码，并让手机靠近网关后重试。'}$hint',
+          detail: '${_service.linkDetail ?? '请确认网关屏幕仍显示二维码，并让手机靠近网关后重试。'}$hint',
           primaryLabel: '重新搜索网关',
           primaryIcon: Icons.refresh_rounded,
           onPrimary: _reconnect,
@@ -489,7 +504,10 @@ class _SetupScreenState extends State<SetupScreen> {
                       style: AppTypography.title.copyWith(fontSize: 16.5),
                     ),
                     const SizedBox(height: 2),
-                    const Text('网关仅支持 2.4 GHz 网络', style: AppTypography.caption),
+                    const Text(
+                      '网关仅支持 2.4 GHz 网络',
+                      style: AppTypography.caption,
+                    ),
                   ],
                 ),
               ),
@@ -521,8 +539,7 @@ class _SetupScreenState extends State<SetupScreen> {
   }
 
   Widget _buildWifiForm(WifiPhase phase) {
-    final busy =
-        phase == WifiPhase.sending || phase == WifiPhase.connecting;
+    final busy = phase == WifiPhase.sending || phase == WifiPhase.connecting;
     final statusText = phase == WifiPhase.sending
         ? '正在发送 Wi-Fi 凭据…'
         : '正在连接 ${_service.requestedSsid ?? _ssidController.text}…';
@@ -615,8 +632,7 @@ class _SetupScreenState extends State<SetupScreen> {
               tone: AppColors.danger,
               icon: Icons.error_outline_rounded,
               title: 'Wi-Fi 连接失败',
-              detail:
-                  _service.wifiFailureReason ?? '请检查 Wi-Fi 名称与密码后重试。',
+              detail: _service.wifiFailureReason ?? '请检查 Wi-Fi 名称与密码后重试。',
             ),
           ],
           const SizedBox(height: 18),
@@ -653,43 +669,15 @@ class _SetupScreenState extends State<SetupScreen> {
   }
 
   Widget _buildTerminalCard() {
-    final online = _service.wifiOnline;
-    if (!online) {
-      return GlassCard(
-        padding: const EdgeInsets.all(18),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const _SectionIcon(
-              icon: Icons.lock_outline_rounded,
-              color: AppColors.muted,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '接入 BLE 终端',
-                    style: AppTypography.title.copyWith(
-                      fontSize: 15.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  const Text(
-                    'Wi-Fi 联网后即可继续绑定 BLE 传感器或控制器，网关会保留 BLE 广播。',
-                    style: AppTypography.caption,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-    }
-
     final terminals = _service.terminals;
+    final devices = _service.scannedDevices;
+    final scanning = _service.scanning;
+    final completed = _service.scanCompleted;
+    final busy = _service.terminalBusy;
+    final connectedCount = terminals
+        .where((terminal) => terminal.status == TerminalStatus.connected)
+        .length;
+
     return GlassCard(
       padding: const EdgeInsets.all(20),
       child: Column(
@@ -707,52 +695,160 @@ class _SetupScreenState extends State<SetupScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '接入 BLE 终端',
+                      '连接 BLE 终端',
                       style: AppTypography.title.copyWith(fontSize: 16.5),
                     ),
                     const SizedBox(height: 2),
                     const Text(
-                      '让网关连接附近的传感器或控制器',
+                      '让网关扫描附近的传感器与控制器，点选即可连接',
                       style: AppTypography.caption,
                     ),
                   ],
                 ),
               ),
-              if (terminals.isNotEmpty)
+              if (connectedCount > 0)
                 PillBadge(
-                  label: '${terminals.length} 个',
-                  tone: PillTone.violet,
+                  label: '已连接 $connectedCount',
+                  tone: PillTone.success,
                   compact: true,
                 ),
             ],
           ),
           const SizedBox(height: 18),
-          if (terminals.isEmpty)
-            const _TerminalEmptyState()
-          else
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.035),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      scanning
+                          ? Icons.radar_rounded
+                          : Icons.bluetooth_searching_rounded,
+                      size: 18,
+                      color: AppColors.violet,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        scanning
+                            ? '网关正在扫描附近设备…'
+                            : (completed && devices.isNotEmpty
+                                  ? '发现 ${devices.length} 个兼容设备'
+                                  : '附近的兼容传感器 / 控制器'),
+                        style: AppTypography.label,
+                      ),
+                    ),
+                    if (scanning)
+                      const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: AppColors.violet,
+                        ),
+                      ),
+                  ],
+                ),
+                if (scanning) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    '网关会搜索约 3 秒，请保持终端处于 BLE 广播状态。',
+                    style: AppTypography.caption,
+                  ),
+                ] else if (_service.scanError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _service.scanError!,
+                    style: AppTypography.caption.copyWith(
+                      color: AppColors.warning,
+                    ),
+                  ),
+                ] else if (devices.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  for (var index = 0; index < devices.length; index++) ...[
+                    _ScannedDeviceTile(
+                      device: devices[index],
+                      binding: _bindingFor(devices[index]),
+                      enabled: !busy,
+                      onConnect: () => _connectScanned(devices[index]),
+                    ),
+                    if (index != devices.length - 1) const SizedBox(height: 10),
+                  ],
+                ] else if (completed) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    '没有发现兼容设备。请确认传感器/控制器已上电并处于广播状态后重新扫描。',
+                    style: AppTypography.caption,
+                  ),
+                ] else ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    '支持 TinyGate 兼容的 BLE 传感器与控制器，例如 TinyGate-LED-xxxx 控制器。',
+                    style: AppTypography.caption,
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          PrimaryButton(
+            label: scanning ? '网关扫描中…' : (completed ? '重新扫描附近设备' : '扫描附近设备'),
+            icon: scanning ? Icons.radar_rounded : Icons.search_rounded,
+            loading: scanning,
+            height: 52,
+            onPressed: scanning || busy ? null : _startScan,
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: busy || scanning ? null : _addTerminalManually,
+            icon: const Icon(Icons.keyboard_rounded, size: 16),
+            label: const Text('手动输入蓝牙地址'),
+            style: TextButton.styleFrom(foregroundColor: AppColors.muted),
+          ),
+          if (terminals.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Expanded(child: Divider(color: AppColors.divider)),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    '连接记录',
+                    style: AppTypography.caption.copyWith(
+                      fontSize: 11.5,
+                      color: AppColors.muted,
+                    ),
+                  ),
+                ),
+                const Expanded(child: Divider(color: AppColors.divider)),
+              ],
+            ),
+            const SizedBox(height: 12),
             for (var index = 0; index < terminals.length; index++) ...[
               _TerminalTile(terminal: terminals[index]),
               if (index != terminals.length - 1) const SizedBox(height: 10),
             ],
-          const SizedBox(height: 16),
-          PrimaryButton(
-            label: _service.terminalBusy
-                ? '正在下发指令…'
-                : (terminals.isEmpty ? '添加 BLE 终端' : '再添加一个终端'),
-            icon: Icons.add_rounded,
-            loading: _service.terminalBusy,
-            height: 52,
-            onPressed: _service.terminalBusy ? null : _addTerminal,
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            '终端需已上电并处于 BLE 广播状态；地址格式为 AA:BB:CC:DD:EE:FF。',
-            textAlign: TextAlign.center,
-            style: AppTypography.caption,
-          ),
+          ],
         ],
       ),
     );
+  }
+
+  TerminalBinding? _bindingFor(ScannedTerminal device) {
+    for (final terminal in _service.terminals) {
+      if (terminal.address == device.address &&
+          terminal.addressType == device.addressType) {
+        return terminal;
+      }
+    }
+    return null;
   }
 }
 
@@ -1041,45 +1137,134 @@ class _WifiSuccessView extends StatelessWidget {
   }
 }
 
-class _TerminalEmptyState extends StatelessWidget {
-  const _TerminalEmptyState();
+class _ScannedDeviceTile extends StatelessWidget {
+  const _ScannedDeviceTile({
+    required this.device,
+    required this.binding,
+    required this.enabled,
+    required this.onConnect,
+  });
+
+  final ScannedTerminal device;
+  final TerminalBinding? binding;
+  final bool enabled;
+  final VoidCallback onConnect;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.035),
+    final roleColor = device.role == TerminalRole.sensor
+        ? AppColors.cyan
+        : AppColors.violet;
+    final roleIcon = device.role == TerminalRole.sensor
+        ? Icons.sensors_rounded
+        : Icons.toggle_on_rounded;
+    final status = binding?.status;
+    final active =
+        status == TerminalStatus.sending ||
+        status == TerminalStatus.connecting ||
+        status == TerminalStatus.connected;
+    final canConnect = enabled && !active;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: canConnect ? onConnect : null,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        children: [
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: AppColors.violet.withValues(alpha: 0.11),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(
-              Icons.bluetooth_searching_rounded,
-              color: AppColors.violet,
-              size: 23,
-            ),
+        splashColor: AppColors.accent.withValues(alpha: 0.12),
+        child: SoftPanel(
+          padding: const EdgeInsets.all(13),
+          borderColor: active ? AppColors.accent.withValues(alpha: 0.35) : null,
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: roleColor.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: roleColor.withValues(alpha: 0.22)),
+                ),
+                child: Icon(roleIcon, size: 21, color: roleColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      device.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.title.copyWith(fontSize: 14.5),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      device.address,
+                      style: AppTypography.monoText(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${device.role.label} · ${device.addressType.label} · ${device.rssi} dBm',
+                      style: AppTypography.caption.copyWith(fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (status != null && active)
+                PillBadge(
+                  label: switch (status) {
+                    TerminalStatus.sending => '发送中',
+                    TerminalStatus.connecting => '连接中',
+                    TerminalStatus.connected => '已连接',
+                    _ => '',
+                  },
+                  icon: switch (status) {
+                    TerminalStatus.connected =>
+                      Icons.bluetooth_connected_rounded,
+                    TerminalStatus.connecting =>
+                      Icons.bluetooth_searching_rounded,
+                    _ => Icons.upload_rounded,
+                  },
+                  tone: status == TerminalStatus.connected
+                      ? PillTone.success
+                      : PillTone.info,
+                  compact: true,
+                )
+              else
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: canConnect
+                          ? AppColors.accentBright
+                          : AppColors.muted,
+                    ),
+                    Text(
+                      status == TerminalStatus.failed
+                          ? '重试'
+                          : (status == TerminalStatus.disconnected
+                                ? '重连'
+                                : '连接'),
+                      style: AppTypography.caption.copyWith(
+                        fontSize: 11,
+                        color: canConnect
+                            ? AppColors.accentBright
+                            : AppColors.muted,
+                      ),
+                    ),
+                  ],
+                ),
+            ],
           ),
-          const SizedBox(height: 12),
-          Text(
-            '还没有接入终端',
-            style: AppTypography.title.copyWith(fontSize: 14.5),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            '添加网关附近的 BLE 传感器或控制器，网关会主动建立连接。',
-            textAlign: TextAlign.center,
-            style: AppTypography.caption,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -1099,15 +1284,21 @@ class _TerminalTile extends StatelessWidget {
         ? Icons.sensors_rounded
         : Icons.toggle_on_rounded;
     final (tone, label, icon) = switch (terminal.status) {
-      TerminalStatus.sending => (
-        PillTone.info,
-        '发送中',
-        Icons.upload_rounded,
-      ),
+      TerminalStatus.sending => (PillTone.info, '发送中', Icons.upload_rounded),
       TerminalStatus.connecting => (
+        PillTone.info,
+        '网关连接中',
+        Icons.bluetooth_searching_rounded,
+      ),
+      TerminalStatus.connected => (
         PillTone.success,
-        '指令已下发',
+        '已连接',
         Icons.bluetooth_connected_rounded,
+      ),
+      TerminalStatus.disconnected => (
+        PillTone.warning,
+        '已断开',
+        Icons.link_off_rounded,
       ),
       TerminalStatus.failed => (
         PillTone.danger,
@@ -1147,7 +1338,7 @@ class _TerminalTile extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(
-                      terminal.role.label,
+                      terminal.displayName,
                       style: AppTypography.title.copyWith(fontSize: 14.5),
                     ),
                     PillBadge(
@@ -1169,7 +1360,7 @@ class _TerminalTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${terminal.addressType.label} · ${terminal.addressType.command}',
+                  '${terminal.role.label} · ${terminal.addressType.label} · ${terminal.addressType.command}',
                   style: AppTypography.caption.copyWith(fontSize: 11.5),
                 ),
               ],

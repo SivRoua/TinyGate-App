@@ -90,7 +90,15 @@ abstract final class ProvisioningValidators {
 
 enum WifiStatusState { connecting, online, failed }
 
-enum TerminalReceiptResult { connecting, failed, invalid }
+enum TerminalReceiptResult {
+  connecting,
+  connected,
+  disconnected,
+  failed,
+  invalid,
+}
+
+enum ScanStatusState { started, complete, failed }
 
 sealed class GatewayNotification {
   const GatewayNotification();
@@ -105,9 +113,31 @@ final class WifiNotification extends GatewayNotification {
 }
 
 final class TerminalNotification extends GatewayNotification {
-  const TerminalNotification({required this.result});
+  const TerminalNotification({
+    required this.result,
+    this.address,
+    this.connection,
+    this.reason,
+  });
 
   final TerminalReceiptResult result;
+  final String? address;
+  final int? connection;
+  final int? reason;
+}
+
+final class ScanNotification extends GatewayNotification {
+  const ScanNotification({required this.state, this.devices, this.reason});
+
+  final ScanStatusState state;
+  final int? devices;
+  final String? reason;
+}
+
+final class ScannedDeviceNotification extends GatewayNotification {
+  const ScannedDeviceNotification({required this.device});
+
+  final ScannedTerminal device;
 }
 
 /// Parse one JSON notification from characteristic `...0003`.
@@ -132,18 +162,72 @@ GatewayNotification? parseGatewayNotification(String payload) {
           reason: reason is String ? reason : null,
         );
       case 'terminal':
-        return switch (map['result']) {
-          'connecting' => const TerminalNotification(
-            result: TerminalReceiptResult.connecting,
-          ),
-          'failed' => const TerminalNotification(
-            result: TerminalReceiptResult.failed,
-          ),
-          'invalid' => const TerminalNotification(
-            result: TerminalReceiptResult.invalid,
-          ),
+        final result = switch (map['result']) {
+          'connecting' => TerminalReceiptResult.connecting,
+          'connected' => TerminalReceiptResult.connected,
+          'disconnected' => TerminalReceiptResult.disconnected,
+          'failed' => TerminalReceiptResult.failed,
+          'invalid' => TerminalReceiptResult.invalid,
           _ => null,
         };
+        if (result == null) return null;
+        final address = map['address'];
+        final connection = map['connection'];
+        final reason = map['reason'];
+        return TerminalNotification(
+          result: result,
+          address: address is String && address.isNotEmpty ? address : null,
+          connection: connection is num ? connection.toInt() : null,
+          reason: reason is num ? reason.toInt() : null,
+        );
+      case 'scan':
+        final result = map['result'];
+        if (result == 'started') {
+          return const ScanNotification(state: ScanStatusState.started);
+        }
+        if (result == 'complete') {
+          final devices = map['devices'];
+          return ScanNotification(
+            state: ScanStatusState.complete,
+            devices: devices is num ? devices.toInt() : null,
+          );
+        }
+        if (result == 'failed') {
+          final reason = map['reason'];
+          return ScanNotification(
+            state: ScanStatusState.failed,
+            reason: reason is String ? reason : null,
+          );
+        }
+        return null;
+      case 'scan_device':
+        final rawName = map['name'];
+        final rawAddress = map['address'];
+        final rawType = map['type'];
+        final rawRole = map['role'];
+        final role = rawRole is String ? TerminalRole.tryParse(rawRole) : null;
+        final addressType = rawType is String
+            ? AddressType.tryParse(rawType)
+            : null;
+        final rssi = map['rssi'];
+        if (rawName is! String ||
+            rawAddress is! String ||
+            role == null ||
+            addressType == null ||
+            rssi is! num) {
+          return null;
+        }
+        final address = ProvisioningValidators.normalizeAddress(rawAddress);
+        if (address.isEmpty) return null;
+        return ScannedDeviceNotification(
+          device: ScannedTerminal(
+            name: rawName.isEmpty ? role.label : rawName,
+            address: address,
+            addressType: addressType,
+            role: role,
+            rssi: rssi.toInt(),
+          ),
+        );
       default:
         return null;
     }
@@ -158,5 +242,14 @@ String wifiFailureMessage(String? reason) {
     'wifi_init' => '网关 Wi-Fi 初始化失败，请重试',
     'connect' => '无法连接该 Wi-Fi，请检查密码或路由器信号',
     _ => 'Wi-Fi 连接失败，请检查名称与密码后重试',
+  };
+}
+
+String scanFailureMessage(String? reason) {
+  return switch (reason) {
+    'busy' => '网关正在连接其他设备，请稍后重试',
+    'start' => '网关启动蓝牙扫描失败，请重试',
+    'reset' => '网关蓝牙重启中，请稍后重试',
+    _ => '网关扫描失败，请重试',
   };
 }
