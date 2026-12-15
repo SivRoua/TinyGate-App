@@ -52,6 +52,8 @@ class TerminalBinding {
     required this.addressType,
     required this.status,
     this.deviceName,
+    this.brightness,
+    this.brightnessError,
   });
 
   final String id;
@@ -60,6 +62,8 @@ class TerminalBinding {
   final AddressType addressType;
   final TerminalStatus status;
   final String? deviceName;
+  final int? brightness;
+  final String? brightnessError;
 
   String get displayName =>
       (deviceName == null || deviceName!.isEmpty) ? role.label : deviceName!;
@@ -73,7 +77,21 @@ class TerminalBinding {
     addressType: addressType,
     status: status ?? this.status,
     deviceName: deviceName,
+    brightness: brightness,
+    brightnessError: brightnessError,
   );
+
+  TerminalBinding withBrightness(int? value, {String? error}) =>
+      TerminalBinding(
+        id: id,
+        role: role,
+        address: address,
+        addressType: addressType,
+        status: status,
+        deviceName: deviceName,
+        brightness: value,
+        brightnessError: error,
+      );
 }
 
 /// One compatible BLE sensor/controller reported by the gateway's scan.

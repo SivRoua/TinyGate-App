@@ -9,7 +9,7 @@ TinyGate 网关的 Flutter 配网客户端（Android / iOS）：扫描网关 OLE
 - **扫描配网码**：`mobile_scanner` 扫描 `tg://prov?v=1&gw=<gateway_id>&t=<token>`，支持手电筒、非法二维码提示、相机权限引导；相机不可用或无法对准时可从**相册选择二维码图片**（走同一个 ML Kit 解码与 `_onDetect` 流程，等价于静态图/假相机）或手动输入 / 粘贴配网码。
 - **BLE 自动连接**：根据令牌前缀匹配 `TinyGate-xxxx` 广播（例如 `fe0b-43` → `TinyGate-fe0b`），校验 GATT 服务 `6f1a0001-...` 与三个特征，订阅状态通知。Android 使用 legacy scan 以兼容 ESP32-C6 的 legacy 广播；扫描不传原生 `ScanFilter`（避免部分机型丢弃 scan response 或 128-bit 服务 UUID），统一在 Dart 侧过滤，并在等待页显示附近扫描到的设备数量/名称方便排查。
 - **Wi-Fi 配网**：校验 SSID（1–32 字节）与密码（0 或 8–63 字节）后写入 `6f1a0002-...`，实时展示 `connecting / online / failed` 状态与网关 IP；成功后提示二维码已撤下。
-- **BLE 终端便捷接入**：BLE 连接网关后，点「扫描附近设备」向 `6f1a0004-...` 写入 `scan`，网关扫描附近的兼容传感器/控制器并通过状态通知返回名称、地址、地址类型、角色与 RSSI；App 列表展示结果，点选设备即可让网关连接并实时显示 `连接中 / 已连接 / 已断开 / 连接失败`。保留「手动输入蓝牙地址」作为兜底（`TerminalAddSheet`）。
+- **BLE 终端便捷接入与控制**：BLE 连接网关后，点「扫描附近设备」向 `6f1a0004-...` 写入 `scan`，网关扫描附近的兼容传感器/控制器并通过状态通知返回名称、地址、地址类型、角色与 RSSI；App 列表展示结果，点选设备即可让网关连接并实时显示 `连接中 / 已连接 / 已断开 / 连接失败`。已连接的 TinyGate BLE 控制器会展示亮度滑块（`brightness <address> <0..100>`），网关写入 S3 亮度特征并等待 Indicate 回执后显示「已同步」。保留「手动输入蓝牙地址」作为兜底（`TerminalAddSheet`）。
 - **局域网发现与管理**：首页通过 mDNS（`_tinygate._tcp`）自动发现同一 Wi-Fi 下已配网的网关；点击进入管理页，读取 `/api/v1/info` 与 `/api/v1/devices`，展示网关 IP/固件/Zigbee 状态与动态传感器属性（每 3 秒刷新），若设备上报 `power` 布尔属性则提供开关控制（`POST /api/v1/commands`）。
 - **状态页视觉**：深空极光背景、磨砂玻璃卡片、自定义雷达动画、三步进度条、Plus Jakarta Sans + JetBrains Mono 字体（随包内置，无运行时字体下载），适配小屏 / 大屏 / 横屏、系统大字体与“减少动态效果”。
 
@@ -71,9 +71,9 @@ Android 权限还包含 `INTERNET`、`ACCESS_NETWORK_STATE`、`CHANGE_WIFI_MULTI
 ## 验证状态
 
 - `flutter analyze`：无问题
-- `flutter test`：16 项单元测试覆盖二维码解析、凭据字节校验、地址规范化 / 指令构造、状态/扫描通知 JSON 解析
+- `flutter test`：17 项单元测试覆盖二维码解析、凭据字节校验、地址规范化 / 指令构造、状态/扫描/亮度通知 JSON 解析
 - `flutter build apk --release`：通过（约 63.9 MB）
-- **BLE 终端扫描与点选连接（网关侧 + 主机 BLE 冒烟）**：COM6 网关连接 S3 `TinyGate-LED-3ee4`：写入 `scan` 返回扫描到 1 个兼容控制器；点选指令 `controller 3C:DC:75:72:3E:E6 public` 收到 `connected` 回执；App 侧已通过 `flutter analyze` / `flutter test` / release APK 构建，待手机实机复测。
+- **BLE 终端扫描、点选连接与亮度控制（网关侧 + 主机 BLE 冒烟）**：COM6 网关连接 S3 `TinyGate-LED-3ee4`：写入 `scan` 返回扫描到 1 个兼容控制器；点选指令 `controller 3C:DC:75:72:3E:E6 public` 收到 `connected` 与初始亮度 `reported 0`；写入 `brightness ... 50/0/100` 均收到 `applied`，S3 串口确认 PWM duty `2048/0/4096`；App 侧已通过 `flutter analyze` / `flutter test` / release APK 构建，待手机实机复测。
 - **OS105（Android 7.1.1 / API 25）实机**：手动输入配网码 → 自动发现并连接 `TinyGate-fe0b` → 发现服务 / MTU 185 / 订阅通知 → 写入 Wi-Fi 凭据 → 收到 `online` 与 IP `192.168.5.227` → 下发 `sensor AA:BB:CC:DD:EE:FF public` → 网关日志出现 `terminal write` 且 App 显示“指令已下发”
 - **PHK110（Android 16 / API 36）实机**：扫码识别二维码 → 自动连接 BLE 网关成功（修复原生扫描过滤后）
 - **Smartisan OS（OS105）注意**：系统有独立的「手机管理 → 权限管理 → 拍照和录像」开关，默认可能把应用设为「禁止」，即使 Android 运行时相机权限已允许也会报 `Camera disabled by policy`；需将 TinyGate 改为「始终允许」。相机 5 秒内未启动时 App 会显示权限排查提示和手动输入入口。

@@ -140,6 +140,22 @@ final class ScannedDeviceNotification extends GatewayNotification {
   final ScannedTerminal device;
 }
 
+enum BrightnessResult { reported, applied, failed }
+
+final class BrightnessNotification extends GatewayNotification {
+  const BrightnessNotification({
+    required this.result,
+    required this.address,
+    this.value,
+    this.reason,
+  });
+
+  final BrightnessResult result;
+  final String address;
+  final int? value;
+  final String? reason;
+}
+
 /// Parse one JSON notification from characteristic `...0003`.
 GatewayNotification? parseGatewayNotification(String payload) {
   try {
@@ -228,6 +244,27 @@ GatewayNotification? parseGatewayNotification(String payload) {
             rssi: rssi.toInt(),
           ),
         );
+      case 'brightness':
+        final result = switch (map['result']) {
+          'reported' => BrightnessResult.reported,
+          'applied' => BrightnessResult.applied,
+          'failed' => BrightnessResult.failed,
+          _ => null,
+        };
+        final rawAddress = map['address'];
+        if (result == null || rawAddress is! String) return null;
+        final address = ProvisioningValidators.normalizeAddress(rawAddress);
+        if (address.isEmpty) return null;
+        final rawValue = map['value'];
+        final value = rawValue is num ? rawValue.toInt() : null;
+        if (value != null && (value < 0 || value > 100)) return null;
+        final rawReason = map['reason'];
+        return BrightnessNotification(
+          result: result,
+          address: address,
+          value: value,
+          reason: rawReason is String ? rawReason : null,
+        );
       default:
         return null;
     }
@@ -251,5 +288,18 @@ String scanFailureMessage(String? reason) {
     'start' => '网关启动蓝牙扫描失败，请重试',
     'reset' => '网关蓝牙重启中，请稍后重试',
     _ => '网关扫描失败，请重试',
+  };
+}
+
+String brightnessFailureMessage(String? reason) {
+  return switch (reason) {
+    'not_connected' => '终端未连接，请先重新连接设备',
+    'unsupported' => '该终端不支持亮度控制',
+    'discover' => '读取终端控制服务失败',
+    'subscribe' => '订阅终端亮度回执失败',
+    'read' => '读取当前亮度失败',
+    'write' => '写入亮度失败',
+    'confirm' => '已写入亮度，但未收到终端确认',
+    _ => '亮度控制失败，请重试',
   };
 }

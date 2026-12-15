@@ -210,6 +210,42 @@ void main() {
       expect(device.command, 'controller 3C:DC:75:72:3E:EE public');
     });
 
+    test('parses brightness reports, applied values and failures', () {
+      final reported = parseGatewayNotification(
+        '{"state":"brightness","result":"reported","address":"3C:DC:75:72:3E:E6","value":0}',
+      ) as BrightnessNotification;
+      expect(reported.result, BrightnessResult.reported);
+      expect(reported.address, '3C:DC:75:72:3E:E6');
+      expect(reported.value, 0);
+
+      final applied = parseGatewayNotification(
+        '{"state":"brightness","result":"applied","address":"3c:dc:75:72:3e:e6","value":75}',
+      ) as BrightnessNotification;
+      expect(applied.result, BrightnessResult.applied);
+      expect(applied.value, 75);
+
+      final failed = parseGatewayNotification(
+        '{"state":"brightness","result":"failed","address":"3C:DC:75:72:3E:E6","value":50,"reason":"confirm"}',
+      ) as BrightnessNotification;
+      expect(failed.result, BrightnessResult.failed);
+      expect(failed.value, 50);
+      expect(failed.reason, 'confirm');
+      expect(brightnessFailureMessage(failed.reason), contains('确认'));
+
+      expect(
+        parseGatewayNotification(
+          '{"state":"brightness","result":"applied","address":"3C:DC:75:72:3E:E6","value":101}',
+        ),
+        isNull,
+      );
+      expect(
+        parseGatewayNotification(
+          '{"state":"brightness","result":"applied","address":"bad","value":10}',
+        ),
+        isNull,
+      );
+    });
+
     test('ignores malformed or unknown payloads', () {
       expect(parseGatewayNotification('not json'), isNull);
       expect(parseGatewayNotification('{"state":"unknown"}'), isNull);
@@ -225,6 +261,12 @@ void main() {
         parseGatewayNotification(
           '{"state":"scan_device","name":"x","address":"bad",'
           '"type":"public","role":"controller","rssi":-50}',
+        ),
+        isNull,
+      );
+      expect(
+        parseGatewayNotification(
+          '{"state":"brightness","result":"weird","address":"3C:DC:75:72:3E:E6"}',
         ),
         isNull,
       );

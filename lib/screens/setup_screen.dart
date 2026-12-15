@@ -80,6 +80,15 @@ class _SetupScreenState extends State<SetupScreen> {
     }
   }
 
+  Future<bool> _changeBrightness(TerminalBinding terminal, int value) async {
+    final ok = await _service.setBrightness(terminal.address, value);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('亮度指令发送失败，请检查蓝牙连接后重试')));
+    }
+    return ok;
+  }
+
   Future<void> _addTerminalManually() async {
     if (_service.terminalBusy || !_service.isReady) return;
     final draft = await showAppSheet<TerminalDraft>(
@@ -832,7 +841,11 @@ class _SetupScreenState extends State<SetupScreen> {
             ),
             const SizedBox(height: 12),
             for (var index = 0; index < terminals.length; index++) ...[
-              _TerminalTile(terminal: terminals[index]),
+              _TerminalTile(
+                terminal: terminals[index],
+                onBrightnessChanged: (value) =>
+                    _changeBrightness(terminals[index], value),
+              ),
               if (index != terminals.length - 1) const SizedBox(height: 10),
             ],
           ],
@@ -1271,9 +1284,13 @@ class _ScannedDeviceTile extends StatelessWidget {
 }
 
 class _TerminalTile extends StatelessWidget {
-  const _TerminalTile({required this.terminal});
+  const _TerminalTile({
+    required this.terminal,
+    required this.onBrightnessChanged,
+  });
 
   final TerminalBinding terminal;
+  final Future<bool> Function(int value) onBrightnessChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -1311,63 +1328,186 @@ class _TerminalTile extends StatelessWidget {
         Icons.report_problem_outlined,
       ),
     };
+    final showBrightness =
+        terminal.role == TerminalRole.controller &&
+        terminal.status == TerminalStatus.connected;
 
     return SoftPanel(
       padding: const EdgeInsets.all(13),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color: roleColor.withValues(alpha: 0.13),
-              borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: roleColor.withValues(alpha: 0.22)),
-            ),
-            child: Icon(roleIcon, size: 21, color: roleColor),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 7,
-                  runSpacing: 5,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: roleColor.withValues(alpha: 0.13),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: roleColor.withValues(alpha: 0.22)),
+                ),
+                child: Icon(roleIcon, size: 21, color: roleColor),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      terminal.displayName,
-                      style: AppTypography.title.copyWith(fontSize: 14.5),
+                    Wrap(
+                      spacing: 7,
+                      runSpacing: 5,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          terminal.displayName,
+                          style: AppTypography.title.copyWith(fontSize: 14.5),
+                        ),
+                        PillBadge(
+                          label: label,
+                          icon: icon,
+                          tone: tone,
+                          compact: true,
+                        ),
+                      ],
                     ),
-                    PillBadge(
-                      label: label,
-                      icon: icon,
-                      tone: tone,
-                      compact: true,
+                    const SizedBox(height: 4),
+                    Text(
+                      terminal.address,
+                      style: AppTypography.monoText(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${terminal.role.label} · ${terminal.addressType.label} · ${terminal.addressType.command}',
+                      style: AppTypography.caption.copyWith(fontSize: 11.5),
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  terminal.address,
-                  style: AppTypography.monoText(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.text,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${terminal.role.label} · ${terminal.addressType.label} · ${terminal.addressType.command}',
-                  style: AppTypography.caption.copyWith(fontSize: 11.5),
-                ),
-              ],
+              ),
+            ],
+          ),
+          if (showBrightness) ...[
+            const SizedBox(height: 10),
+            const Divider(height: 1, color: AppColors.divider),
+            const SizedBox(height: 8),
+            _BrightnessControl(
+              terminal: terminal,
+              onChanged: onBrightnessChanged,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _BrightnessControl extends StatefulWidget {
+  const _BrightnessControl({required this.terminal, required this.onChanged});
+
+  final TerminalBinding terminal;
+  final Future<bool> Function(int value) onChanged;
+
+  @override
+  State<_BrightnessControl> createState() => _BrightnessControlState();
+}
+
+class _BrightnessControlState extends State<_BrightnessControl> {
+  double? _dragValue;
+
+  @override
+  void didUpdateWidget(covariant _BrightnessControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.terminal.brightness != widget.terminal.brightness ||
+        oldWidget.terminal.brightnessError != widget.terminal.brightnessError) {
+      _dragValue = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = _dragValue ?? widget.terminal.brightness?.toDouble();
+    final error = widget.terminal.brightnessError;
+    if (brightness == null) {
+      return Row(
+        children: [
+          Icon(
+            error == null
+                ? Icons.hourglass_empty_rounded
+                : Icons.warning_amber_rounded,
+            size: 16,
+            color: error == null ? AppColors.muted : AppColors.warning,
+          ),
+          const SizedBox(width: 7),
+          Expanded(
+            child: Text(
+              error ?? '正在读取当前亮度…',
+              style: AppTypography.caption.copyWith(
+                color: error == null ? AppColors.muted : AppColors.warning,
+              ),
             ),
           ),
         ],
-      ),
+      );
+    }
+    final value = brightness.clamp(0.0, 100.0).round();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.brightness_6_rounded,
+              size: 16,
+              color: AppColors.accentBright,
+            ),
+            const SizedBox(width: 7),
+            const Text('亮度', style: AppTypography.label),
+            const Spacer(),
+            Text(
+              '$value%',
+              style: AppTypography.monoText(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.accentBright,
+              ),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            activeTrackColor: AppColors.accentBright,
+            inactiveTrackColor: Colors.white.withValues(alpha: 0.12),
+            thumbColor: AppColors.accentBright,
+            overlayColor: AppColors.accent.withValues(alpha: 0.16),
+            trackHeight: 3,
+          ),
+          child: Slider(
+            value: brightness.clamp(0.0, 100.0),
+            min: 0,
+            max: 100,
+            divisions: 100,
+            onChanged: (next) => setState(() => _dragValue = next),
+            onChangeEnd: (next) async {
+              final target = next.round();
+              final ok = await widget.onChanged(target);
+              if (!mounted) return;
+              if (!ok) {
+                setState(() => _dragValue = null);
+              }
+            },
+          ),
+        ),
+        if (error != null)
+          Text(
+            error,
+            style: AppTypography.caption.copyWith(color: AppColors.warning),
+          ),
+      ],
     );
   }
 }

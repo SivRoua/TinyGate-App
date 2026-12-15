@@ -406,6 +406,51 @@ class BleProvisioningService extends ChangeNotifier {
     }
   }
 
+  /// Send `brightness <address> <0..100>` for a connected controller.
+  Future<bool> setBrightness(String address, int value) async {
+    final deviceId = _deviceId;
+    if (_disposed ||
+        deviceId == null ||
+        _linkState != BleLinkState.ready ||
+        value < 0 ||
+        value > 100) {
+      return false;
+    }
+    final normalized = ProvisioningValidators.normalizeAddress(address);
+    if (normalized.isEmpty) return false;
+    final index = _terminals.indexWhere(
+      (terminal) =>
+          terminal.address == normalized &&
+          terminal.status == TerminalStatus.connected,
+    );
+    if (index == -1) return false;
+    final terminalId = _terminals[index].id;
+    final command = 'brightness $normalized $value';
+    try {
+      await UniversalBle.write(
+        deviceId,
+        ProvisioningUuids.service,
+        ProvisioningUuids.terminalWrite,
+        Uint8List.fromList(utf8.encode(command)),
+        withoutResponse: false,
+        timeout: const Duration(seconds: 8),
+      );
+      if (_disposed) return false;
+      final currentIndex = _terminals.indexWhere(
+        (terminal) => terminal.id == terminalId,
+      );
+      if (currentIndex != -1) {
+        _terminals[currentIndex] = _terminals[currentIndex].withBrightness(
+          value,
+        );
+        _notify();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Ask the gateway to scan for nearby compatible BLE terminals.
   Future<bool> startScan() async {
     final deviceId = _deviceId;
@@ -531,9 +576,39 @@ class BleProvisioningService extends ChangeNotifier {
         _applyScanNotification(notification);
       case ScannedDeviceNotification():
         _applyScannedDevice(notification.device);
+      case BrightnessNotification():
+        _applyBrightness(notification);
       case null:
         break;
     }
+  }
+
+  void _applyBrightness(BrightnessNotification notification) {
+    final normalized = ProvisioningValidators.normalizeAddress(
+      notification.address,
+    );
+    if (normalized.isEmpty) return;
+    var index = _terminals.indexWhere(
+      (terminal) =>
+          terminal.address == normalized &&
+          terminal.status == TerminalStatus.connected,
+    );
+    if (index == -1) {
+      index = _terminals.indexWhere(
+        (terminal) => terminal.address == normalized,
+      );
+    }
+    if (index == -1) return;
+    final terminal = _terminals[index];
+    if (notification.result == BrightnessResult.failed) {
+      _terminals[index] = terminal.withBrightness(
+        notification.value ?? terminal.brightness,
+        error: brightnessFailureMessage(notification.reason),
+      );
+    } else if (notification.value != null) {
+      _terminals[index] = terminal.withBrightness(notification.value);
+    }
+    _notify();
   }
 
   void _applyScanNotification(ScanNotification notification) {
