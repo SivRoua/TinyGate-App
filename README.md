@@ -64,4 +64,5 @@ flutter build apk --release # 输出 build/app/outputs/flutter-apk/app-release.a
 - `flutter build apk --release`：通过（约 62.4 MB）
 - **OS105（Android 7.1.1 / API 25）实机**：手动输入配网码 → 自动发现并连接 `TinyGate-fe0b` → 发现服务 / MTU 185 / 订阅通知 → 写入 Wi-Fi 凭据 → 收到 `online` 与 IP `192.168.5.227` → 下发 `sensor AA:BB:CC:DD:EE:FF public` → 网关日志出现 `terminal write` 且 App 显示“指令已下发”
 - **PHK110（Android 16 / API 36）实机**：扫码识别二维码 → 自动连接 BLE 网关成功（修复原生扫描过滤后）
+- **Smartisan OS（OS105）注意**：系统有独立的「手机管理 → 权限管理 → 拍照和录像」开关，默认可能把应用设为「禁止」，即使 Android 运行时相机权限已允许也会报 `Camera disabled by policy`；需将 TinyGate 改为「始终允许」。相机 5 秒内未启动时 App 会显示权限排查提示和手动输入入口。
 - 网关侧对应日志：`Wi-Fi credentials received (ssid 11 bytes)`、`wifi:connected with Reacher_net`、`Provisioning complete`、`terminal write: sensor AA:BB:CC:DD:EE:FF public`

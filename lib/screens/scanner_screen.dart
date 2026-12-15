@@ -22,8 +22,10 @@ class _ScannerScreenState extends State<ScannerScreen>
   late final AnimationController _scanLine;
 
   bool _handled = false;
+  bool _cameraSlow = false;
   String? _warning;
   Timer? _warningTimer;
+  Timer? _startupTimer;
 
   @override
   void initState() {
@@ -37,6 +39,16 @@ class _ScannerScreenState extends State<ScannerScreen>
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     );
+    _armStartupWatchdog();
+  }
+
+  void _armStartupWatchdog() {
+    _startupTimer?.cancel();
+    _startupTimer = Timer(const Duration(seconds: 5), () {
+      if (mounted && !_controller.value.isRunning) {
+        setState(() => _cameraSlow = true);
+      }
+    });
   }
 
   @override
@@ -54,6 +66,7 @@ class _ScannerScreenState extends State<ScannerScreen>
   @override
   void dispose() {
     _warningTimer?.cancel();
+    _startupTimer?.cancel();
     _scanLine.dispose();
     unawaited(_controller.dispose());
     super.dispose();
@@ -88,6 +101,10 @@ class _ScannerScreenState extends State<ScannerScreen>
   }
 
   Future<void> _retryCamera() async {
+    if (mounted) {
+      setState(() => _cameraSlow = false);
+      _armStartupWatchdog();
+    }
     try {
       await _controller.start();
     } catch (_) {
@@ -107,79 +124,90 @@ class _ScannerScreenState extends State<ScannerScreen>
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          MobileScanner(
-            controller: _controller,
-            onDetect: _onDetect,
-            errorBuilder: (context, error) => _CameraErrorView(
-              error: error,
-              onRetry: _retryCamera,
-              onManual: () => Navigator.of(context).pop(),
-            ),
-            overlayBuilder: (context, constraints) {
-              return IgnorePointer(
-                child: AnimatedBuilder(
-                  animation: _scanLine,
-                  builder: (context, _) => CustomPaint(
-                    painter: _ScannerOverlayPainter(
-                      progress: _scanLine.value,
-                    ),
-                  ),
+      body: ValueListenableBuilder<MobileScannerState>(
+        valueListenable: _controller,
+        builder: (context, state, _) {
+          final showSlowHelp = _cameraSlow && !state.isRunning;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              MobileScanner(
+                controller: _controller,
+                onDetect: _onDetect,
+                errorBuilder: (context, error) => _CameraErrorView(
+                  error: error,
+                  onRetry: _retryCamera,
+                  onManual: () => Navigator.of(context).pop(),
                 ),
-              );
-            },
-          ),
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      GlassIconButton(
-                        icon: Icons.close_rounded,
-                        tooltip: '关闭扫描',
-                        darkScaffold: true,
-                        onPressed: () => Navigator.of(context).pop(),
+                overlayBuilder: (context, constraints) {
+                  return IgnorePointer(
+                    child: AnimatedBuilder(
+                      animation: _scanLine,
+                      builder: (context, _) => CustomPaint(
+                        painter: _ScannerOverlayPainter(
+                          progress: _scanLine.value,
+                        ),
                       ),
-                      const Spacer(),
-                      ValueListenableBuilder<MobileScannerState>(
-                        valueListenable: _controller,
-                        builder: (context, state, _) {
-                          final torchOn = state.torchState == TorchState.on;
-                          return GlassIconButton(
-                            icon: torchOn
+                    ),
+                  );
+                },
+              ),
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          GlassIconButton(
+                            icon: Icons.close_rounded,
+                            tooltip: '关闭扫描',
+                            darkScaffold: true,
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                          const Spacer(),
+                          GlassIconButton(
+                            icon: state.torchState == TorchState.on
                                 ? Icons.flashlight_on_rounded
                                 : Icons.flashlight_off_rounded,
-                            tooltip: torchOn ? '关闭补光灯' : '打开补光灯',
+                            tooltip: state.torchState == TorchState.on
+                                ? '关闭补光灯'
+                                : '打开补光灯',
                             darkScaffold: true,
-                            active: torchOn,
+                            active: state.torchState == TorchState.on,
                             onPressed: _toggleTorch,
-                          );
-                        },
+                          ),
+                        ],
+                      ),
+                      const Spacer(),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 460),
+                        child: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 220),
+                          child: _warning == null
+                              ? const _ScanHintPanel(key: ValueKey('hint'))
+                              : _ScanWarningPanel(
+                                  key: const ValueKey('warning'),
+                                  message: _warning!,
+                                ),
+                        ),
                       ),
                     ],
                   ),
-                  const Spacer(),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 460),
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      child: _warning == null
-                          ? const _ScanHintPanel(key: ValueKey('hint'))
-                          : _ScanWarningPanel(
-                              key: const ValueKey('warning'),
-                              message: _warning!,
-                            ),
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
-          ),
-        ],
+              if (showSlowHelp && state.error == null)
+                _CameraErrorView(
+                  title: '相机未能启动',
+                  message:
+                      '相机在预期时间内没有就绪。请检查系统权限；部分机型（如 Smartisan 手机）还需要在「手机管理 → 权限管理 → 拍照和录像」中把 TinyGate 设为「始终允许」，或返回首页手动输入配网码。',
+                  icon: Icons.no_photography_outlined,
+                  onRetry: _retryCamera,
+                  onManual: () => Navigator.of(context).pop(),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -300,19 +328,34 @@ class _ScanWarningPanel extends StatelessWidget {
 
 class _CameraErrorView extends StatelessWidget {
   const _CameraErrorView({
-    required this.error,
+    this.error,
+    this.title,
+    this.message,
+    this.icon,
     required this.onRetry,
     required this.onManual,
   });
 
-  final MobileScannerException error;
+  final MobileScannerException? error;
+  final String? title;
+  final String? message;
+  final IconData? icon;
   final VoidCallback onRetry;
   final VoidCallback onManual;
 
   @override
   Widget build(BuildContext context) {
     final denied =
-        error.errorCode == MobileScannerErrorCode.permissionDenied;
+        error?.errorCode == MobileScannerErrorCode.permissionDenied;
+    final resolvedTitle = title ?? (denied ? '需要相机权限' : '无法打开相机');
+    final resolvedMessage =
+        message ??
+        (denied
+            ? '请在系统设置中允许 TinyGate 使用相机，然后点击重试。若仍被拦截，请到「手机管理 → 权限管理 → 拍照和录像」中将 TinyGate 设为「始终允许」，或返回首页手动输入配网码。'
+            : '相机暂时不可用，请稍后重试；若相机被系统安全策略禁用，请在手机管理的权限管理中允许拍照和录像，或返回首页手动输入配网码。');
+    final resolvedIcon =
+        icon ??
+        (denied ? Icons.no_photography_outlined : Icons.camera_alt_outlined);
     return ColoredBox(
       color: AppColors.bg,
       child: SafeArea(
@@ -335,24 +378,20 @@ class _CameraErrorView extends StatelessWidget {
                       ),
                     ),
                     child: Icon(
-                      denied
-                          ? Icons.no_photography_outlined
-                          : Icons.camera_alt_outlined,
+                      resolvedIcon,
                       size: 34,
                       color: AppColors.warning,
                     ),
                   ),
                   const SizedBox(height: 20),
                   Text(
-                    denied ? '需要相机权限' : '无法打开相机',
+                    resolvedTitle,
                     textAlign: TextAlign.center,
                     style: AppTypography.heading,
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    denied
-                        ? '请在系统设置中允许 TinyGate 使用相机，然后点击重试；也可以返回首页手动输入配网码。'
-                        : '相机暂时不可用，请稍后重试或返回首页手动输入配网码。',
+                    resolvedMessage,
                     textAlign: TextAlign.center,
                     style: AppTypography.body,
                   ),
