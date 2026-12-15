@@ -7,7 +7,7 @@ TinyGate 网关的 Flutter 配网客户端（Android / iOS）：扫描网关 OLE
 ## 功能
 
 - **扫描配网码**：`mobile_scanner` 扫描 `tg://prov?v=1&gw=<gateway_id>&t=<token>`，支持手电筒、非法二维码提示、相机权限引导，也支持手动输入 / 粘贴配网码。
-- **BLE 自动连接**：根据令牌前缀匹配 `TinyGate-xxxx` 广播（例如 `fe0b-43` → `TinyGate-fe0b`），校验 GATT 服务 `6f1a0001-...` 与三个特征，订阅状态通知。Android 使用 legacy scan 以兼容 ESP32-C6 的 legacy 广播。
+- **BLE 自动连接**：根据令牌前缀匹配 `TinyGate-xxxx` 广播（例如 `fe0b-43` → `TinyGate-fe0b`），校验 GATT 服务 `6f1a0001-...` 与三个特征，订阅状态通知。Android 使用 legacy scan 以兼容 ESP32-C6 的 legacy 广播；扫描不传原生 `ScanFilter`（避免部分机型丢弃 scan response 或 128-bit 服务 UUID），统一在 Dart 侧过滤，并在等待页显示附近扫描到的设备数量/名称方便排查。
 - **Wi-Fi 配网**：校验 SSID（1–32 字节）与密码（0 或 8–63 字节）后写入 `6f1a0002-...`，实时展示 `connecting / online / failed` 状态与网关 IP；成功后提示二维码已撤下。
 - **BLE 终端接入**：Wi-Fi 联网后解锁，选择传感器 / 控制器、输入 12 位十六进制地址与 `public` / `random` 类型，写入 `6f1a0004-...` 并展示网关回执（`connecting / failed / invalid`）。
 - **状态页视觉**：深空极光背景、磨砂玻璃卡片、自定义雷达动画、三步进度条、Plus Jakarta Sans + JetBrains Mono 字体（随包内置，无运行时字体下载），适配小屏 / 大屏 / 横屏、系统大字体与“减少动态效果”。
@@ -60,5 +60,8 @@ flutter build apk --release # 输出 build/app/outputs/flutter-apk/app-release.a
 ## 验证状态
 
 - `flutter analyze`：无问题
-- `flutter test`：单元测试覆盖二维码解析、凭据字节校验、地址规范化 / 指令构造、状态 JSON 解析
-- 网关实机链路已由 `TinyGate/tools/ble_prov_test.py` 在 ESP32-C6 上验证；手机端 BLE / 相机交互需在真机上走一遍完整流程
+- `flutter test`：11 项单元测试覆盖二维码解析、凭据字节校验、地址规范化 / 指令构造、状态 JSON 解析
+- `flutter build apk --release`：通过（约 62.4 MB）
+- **OS105（Android 7.1.1 / API 25）实机**：手动输入配网码 → 自动发现并连接 `TinyGate-fe0b` → 发现服务 / MTU 185 / 订阅通知 → 写入 Wi-Fi 凭据 → 收到 `online` 与 IP `192.168.5.227` → 下发 `sensor AA:BB:CC:DD:EE:FF public` → 网关日志出现 `terminal write` 且 App 显示“指令已下发”
+- **PHK110（Android 16 / API 36）实机**：扫码识别二维码 → 自动连接 BLE 网关成功（修复原生扫描过滤后）
+- 网关侧对应日志：`Wi-Fi credentials received (ssid 11 bytes)`、`wifi:connected with Reacher_net`、`Provisioning complete`、`terminal write: sensor AA:BB:CC:DD:EE:FF public`

@@ -372,6 +372,18 @@ class _SetupScreenState extends State<SetupScreen> {
                   ),
                 ),
               ),
+              if (link == BleLinkState.scanning &&
+                  _service.nearbyDeviceCount > 0) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '已扫描到 ${_service.nearbyDeviceCount} 个 BLE 设备'
+                  '${_service.nearbyDeviceNames.isEmpty ? '' : '：${_service.nearbyDeviceNames.take(4).join('、')}'}',
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.caption,
+                ),
+              ],
             ],
           ),
         );
@@ -413,13 +425,16 @@ class _SetupScreenState extends State<SetupScreen> {
           onPrimary: () => Navigator.of(context).maybePop(),
         );
       case BleLinkState.notFound:
+        final nearby = _service.nearbyDeviceNames;
+        final hint = nearby.isEmpty
+            ? ''
+            : '\n附近扫描到 ${_service.nearbyDeviceCount} 个 BLE 设备：${nearby.take(4).join('、')}';
         return _StateCard(
           icon: Icons.search_off_rounded,
           tint: AppColors.cyan,
           title: '没有发现网关',
           detail:
-              _service.linkDetail ??
-              '请确认网关屏幕仍显示二维码，并让手机靠近网关后重试。',
+              '${_service.linkDetail ?? '请确认网关屏幕仍显示二维码，并让手机靠近网关后重试。'}$hint',
           primaryLabel: '重新搜索网关',
           primaryIcon: Icons.refresh_rounded,
           onPrimary: _reconnect,

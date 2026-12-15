@@ -39,6 +39,8 @@ class BleProvisioningService extends ChangeNotifier {
   String? _linkDetail;
   String? _deviceId;
   String? _deviceName;
+  final List<String> _nearbyDevices = [];
+  final Set<String> _seenDeviceIds = {};
 
   WifiPhase _wifiPhase = WifiPhase.idle;
   String? _ipAddress;
@@ -62,6 +64,8 @@ class BleProvisioningService extends ChangeNotifier {
   String? get linkDetail => _linkDetail;
   String? get deviceName => _deviceName;
   bool get isReady => _linkState == BleLinkState.ready;
+  int get nearbyDeviceCount => _seenDeviceIds.length;
+  List<String> get nearbyDeviceNames => List.unmodifiable(_nearbyDevices);
 
   WifiPhase get wifiPhase => _wifiPhase;
   String? get ipAddress => _ipAddress;
@@ -111,24 +115,34 @@ class BleProvisioningService extends ChangeNotifier {
       if (!await _ensureBluetooth(generation)) return;
       if (_disposed || generation != _generation) return;
 
+      _nearbyDevices.clear();
+      _seenDeviceIds.clear();
       final found = Completer<BleDevice?>();
       _scanSub = UniversalBle.scanStream.listen((device) {
         if (_disposed || generation != _generation) return;
-        if (!code.matchesDevice(
-          name: device.name ?? device.rawName,
-          services: device.services,
-        )) {
+        final name = device.name ?? device.rawName;
+        if (_seenDeviceIds.add(device.deviceId)) {
+          if (_nearbyDevices.length < 8) {
+            _nearbyDevices.add(
+              (name == null || name.isEmpty) ? device.deviceId : name,
+            );
+          }
+          _notify();
+        }
+        if (!code.matchesDevice(name: name, services: device.services)) {
           return;
         }
         if (!found.isCompleted) found.complete(device);
       });
 
       try {
+        // Filter by name/service on the Dart side instead of asking Android
+        // for a native ScanFilter: ESP32-C6 puts its name in the scan response
+        // and its 128-bit service UUID in the advertisement, and some Android
+        // stacks drop one of the two packets when a native filter is present.
+        // skipDuplicates stays off so the controller reports every advertisement
+        // instead of switching to CALLBACK_TYPE_FIRST_MATCH.
         await UniversalBle.startScan(
-          scanFilter: ScanFilter(
-            withServices: const [ProvisioningUuids.service],
-            withNamePrefix: const [ProvisioningCode.bleNamePrefix],
-          ),
           platformConfig: PlatformConfig(
             android: AndroidOptions(
               legacy: true,
@@ -136,7 +150,7 @@ class BleProvisioningService extends ChangeNotifier {
               scanMode: AndroidScanMode.lowLatency,
             ),
           ),
-          skipDuplicates: true,
+          skipDuplicates: false,
         );
         final device = await found.future.timeout(
           const Duration(seconds: 12),
