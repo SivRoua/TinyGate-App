@@ -1,0 +1,503 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+
+import '../models/provisioning_code.dart';
+import '../theme/app_theme.dart';
+import '../widgets/app_buttons.dart';
+
+class ScannerScreen extends StatefulWidget {
+  const ScannerScreen({super.key});
+
+  @override
+  State<ScannerScreen> createState() => _ScannerScreenState();
+}
+
+class _ScannerScreenState extends State<ScannerScreen>
+    with SingleTickerProviderStateMixin {
+  late final MobileScannerController _controller;
+  late final AnimationController _scanLine;
+
+  bool _handled = false;
+  String? _warning;
+  Timer? _warningTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = MobileScannerController(
+      formats: const [BarcodeFormat.qrCode],
+      detectionSpeed: DetectionSpeed.normal,
+      detectionTimeoutMs: 500,
+    );
+    _scanLine = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2400),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (reduceMotion) {
+      _scanLine.stop();
+      _scanLine.value = 0.5;
+    } else if (!_scanLine.isAnimating) {
+      _scanLine.repeat(reverse: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _warningTimer?.cancel();
+    _scanLine.dispose();
+    unawaited(_controller.dispose());
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_handled) return;
+    for (final barcode in capture.barcodes) {
+      final raw = barcode.rawValue;
+      if (raw == null || raw.isEmpty) continue;
+      final code = ProvisioningCode.tryParse(raw);
+      if (code != null) {
+        _handled = true;
+        HapticFeedback.mediumImpact();
+        unawaited(_controller.stop());
+        Navigator.of(context).pop(code);
+        return;
+      }
+      _showWarning('这不是 TinyGate 配网码，请对准网关 OLED 屏幕');
+      return;
+    }
+  }
+
+  void _showWarning(String message) {
+    if (!mounted) return;
+    HapticFeedback.selectionClick();
+    setState(() => _warning = message);
+    _warningTimer?.cancel();
+    _warningTimer = Timer(const Duration(milliseconds: 2200), () {
+      if (mounted) setState(() => _warning = null);
+    });
+  }
+
+  Future<void> _retryCamera() async {
+    try {
+      await _controller.start();
+    } catch (_) {
+      // The controller state surfaces the error through errorBuilder again.
+    }
+  }
+
+  Future<void> _toggleTorch() async {
+    try {
+      await _controller.toggleTorch();
+    } catch (_) {
+      // Torch is unavailable until the camera is running.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          MobileScanner(
+            controller: _controller,
+            onDetect: _onDetect,
+            errorBuilder: (context, error) => _CameraErrorView(
+              error: error,
+              onRetry: _retryCamera,
+              onManual: () => Navigator.of(context).pop(),
+            ),
+            overlayBuilder: (context, constraints) {
+              return IgnorePointer(
+                child: AnimatedBuilder(
+                  animation: _scanLine,
+                  builder: (context, _) => CustomPaint(
+                    painter: _ScannerOverlayPainter(
+                      progress: _scanLine.value,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(18, 10, 18, 20),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      GlassIconButton(
+                        icon: Icons.close_rounded,
+                        tooltip: '关闭扫描',
+                        darkScaffold: true,
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      const Spacer(),
+                      ValueListenableBuilder<MobileScannerState>(
+                        valueListenable: _controller,
+                        builder: (context, state, _) {
+                          final torchOn = state.torchState == TorchState.on;
+                          return GlassIconButton(
+                            icon: torchOn
+                                ? Icons.flashlight_on_rounded
+                                : Icons.flashlight_off_rounded,
+                            tooltip: torchOn ? '关闭补光灯' : '打开补光灯',
+                            darkScaffold: true,
+                            active: torchOn,
+                            onPressed: _toggleTorch,
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 460),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: _warning == null
+                          ? const _ScanHintPanel(key: ValueKey('hint'))
+                          : _ScanWarningPanel(
+                              key: const ValueKey('warning'),
+                              message: _warning!,
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScanHintPanel extends StatelessWidget {
+  const _ScanHintPanel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.58),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.accent.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: AppColors.accent.withValues(alpha: 0.30),
+              ),
+            ),
+            child: const Icon(
+              Icons.qr_code_scanner_rounded,
+              color: AppColors.accentBright,
+              size: 22,
+            ),
+          ),
+          const SizedBox(width: 13),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '将二维码放入框内',
+                  style: TextStyle(
+                    fontFamily: AppTypography.sans,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.text,
+                  ),
+                ),
+                SizedBox(height: 3),
+                Text(
+                  '识别成功后将自动连接网关的 BLE 配网服务',
+                  style: TextStyle(
+                    fontFamily: AppTypography.sans,
+                    fontSize: 12.5,
+                    height: 1.45,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScanWarningPanel extends StatelessWidget {
+  const _ScanWarningPanel({super.key, required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      decoration: BoxDecoration(
+        color: const Color(0xE61B1114),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.danger.withValues(alpha: 0.45)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.danger.withValues(alpha: 0.18),
+            blurRadius: 26,
+            spreadRadius: -4,
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.error_outline_rounded,
+            color: AppColors.danger,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(
+                fontFamily: AppTypography.sans,
+                fontSize: 13.5,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+                color: AppColors.text,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CameraErrorView extends StatelessWidget {
+  const _CameraErrorView({
+    required this.error,
+    required this.onRetry,
+    required this.onManual,
+  });
+
+  final MobileScannerException error;
+  final VoidCallback onRetry;
+  final VoidCallback onManual;
+
+  @override
+  Widget build(BuildContext context) {
+    final denied =
+        error.errorCode == MobileScannerErrorCode.permissionDenied;
+    return ColoredBox(
+      color: AppColors.bg,
+      child: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      color: AppColors.warning.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: AppColors.warning.withValues(alpha: 0.30),
+                      ),
+                    ),
+                    child: Icon(
+                      denied
+                          ? Icons.no_photography_outlined
+                          : Icons.camera_alt_outlined,
+                      size: 34,
+                      color: AppColors.warning,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    denied ? '需要相机权限' : '无法打开相机',
+                    textAlign: TextAlign.center,
+                    style: AppTypography.heading,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    denied
+                        ? '请在系统设置中允许 TinyGate 使用相机，然后点击重试；也可以返回首页手动输入配网码。'
+                        : '相机暂时不可用，请稍后重试或返回首页手动输入配网码。',
+                    textAlign: TextAlign.center,
+                    style: AppTypography.body,
+                  ),
+                  const SizedBox(height: 24),
+                  PrimaryButton(
+                    label: '重新尝试',
+                    icon: Icons.refresh_rounded,
+                    onPressed: onRetry,
+                  ),
+                  const SizedBox(height: 12),
+                  SecondaryButton(
+                    label: '返回并手动输入',
+                    icon: Icons.keyboard_alt_outlined,
+                    onPressed: onManual,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ScannerOverlayPainter extends CustomPainter {
+  const _ScannerOverlayPainter({required this.progress});
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = math.min(
+      math.min(size.width * 0.72, 272.0),
+      size.height * 0.48,
+    );
+    final center = Offset(size.width / 2, size.height * 0.42);
+    final cutout = Rect.fromCenter(center: center, width: side, height: side);
+    final rrect = RRect.fromRectAndRadius(cutout, const Radius.circular(28));
+
+    final full = Path()..addRect(Offset.zero & size);
+    final hole = Path()..addRRect(rrect);
+    final scrim = Path.combine(PathOperation.difference, full, hole);
+    canvas.drawPath(
+      scrim,
+      Paint()..color = Colors.black.withValues(alpha: 0.60),
+    );
+
+    // Soft glow around the viewfinder edge.
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2
+        ..color = Colors.white.withValues(alpha: 0.14),
+    );
+
+    // Corner brackets.
+    const corner = 30.0;
+    const stroke = 3.6;
+    final bracketPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.round
+      ..color = AppColors.accentBright;
+    final glowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke + 2
+      ..strokeCap = StrokeCap.round
+      ..color = AppColors.accent.withValues(alpha: 0.45)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 7);
+
+    final left = cutout.left + 2;
+    final right = cutout.right - 2;
+    final top = cutout.top + 2;
+    final bottom = cutout.bottom - 2;
+
+    void drawBrackets(Canvas target, Paint paint) {
+      // top-left
+      target.drawPath(
+        Path()
+          ..moveTo(left, top + corner)
+          ..lineTo(left, top + 10)
+          ..quadraticBezierTo(left, top, left + 10, top)
+          ..lineTo(left + corner, top),
+        paint,
+      );
+      // top-right
+      target.drawPath(
+        Path()
+          ..moveTo(right - corner, top)
+          ..lineTo(right - 10, top)
+          ..quadraticBezierTo(right, top, right, top + 10)
+          ..lineTo(right, top + corner),
+        paint,
+      );
+      // bottom-left
+      target.drawPath(
+        Path()
+          ..moveTo(left, bottom - corner)
+          ..lineTo(left, bottom - 10)
+          ..quadraticBezierTo(left, bottom, left + 10, bottom)
+          ..lineTo(left + corner, bottom),
+        paint,
+      );
+      // bottom-right
+      target.drawPath(
+        Path()
+          ..moveTo(right - corner, bottom)
+          ..lineTo(right - 10, bottom)
+          ..quadraticBezierTo(right, bottom, right, bottom - 10)
+          ..lineTo(right, bottom - corner),
+        paint,
+      );
+    }
+
+    drawBrackets(canvas, glowPaint);
+    drawBrackets(canvas, bracketPaint);
+
+    // Animated scan line.
+    final lineY = cutout.top + 14 + (cutout.height - 28) * progress;
+    final lineRect = Rect.fromLTRB(
+      cutout.left + 18,
+      lineY - 1.1,
+      cutout.right - 18,
+      lineY + 1.1,
+    );
+    final linePaint = Paint()
+      ..shader = LinearGradient(
+        colors: [
+          AppColors.accentBright.withValues(alpha: 0),
+          AppColors.accentBright.withValues(alpha: 0.92),
+          AppColors.accentBright.withValues(alpha: 0),
+        ],
+      ).createShader(lineRect);
+    canvas.drawRect(
+      lineRect.inflate(2.5),
+      Paint()
+        ..color = AppColors.accent.withValues(alpha: 0.28)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    canvas.drawRect(lineRect, linePaint);
+  }
+
+  @override
+  bool shouldRepaint(_ScannerOverlayPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
