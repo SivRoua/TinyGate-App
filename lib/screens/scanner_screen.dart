@@ -2,8 +2,11 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../models/provisioning_code.dart';
 import '../theme/app_theme.dart';
@@ -23,6 +26,7 @@ class _ScannerScreenState extends State<ScannerScreen>
 
   bool _handled = false;
   bool _cameraSlow = false;
+  bool _analyzingImage = false;
   String? _warning;
   Timer? _warningTimer;
   Timer? _startupTimer;
@@ -100,6 +104,63 @@ class _ScannerScreenState extends State<ScannerScreen>
     });
   }
 
+  /// Still-image path used as a virtual camera: pick a QR screenshot from the
+  /// gallery and feed it through the same ML Kit decoder and [_onDetect] flow.
+  Future<void> _pickFromGallery() async {
+    if (_analyzingImage || _handled) return;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        if (!await Permission.storage.isGranted) {
+          await Permission.storage.request();
+        }
+      } catch (_) {
+        // Newer Android versions use the system photo picker without storage permission.
+      }
+    }
+    if (!mounted) return;
+    XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery);
+    } catch (_) {
+      _showWarning('无法打开相册，请检查存储权限后重试');
+      return;
+    }
+    if (file == null || !mounted) return;
+    setState(() => _analyzingImage = true);
+    try {
+      try {
+        await _controller.stop();
+      } catch (_) {}
+      final capture = await _controller.analyzeImage(
+        file.path,
+        formats: const [BarcodeFormat.qrCode],
+      );
+      if (!mounted) return;
+      if (capture == null || capture.barcodes.isEmpty) {
+        _showWarning('图片中未识别到二维码，请选择清晰的网关配网码图片');
+        try {
+          await _controller.start();
+        } catch (_) {}
+        return;
+      }
+      _onDetect(capture);
+      if (mounted && !_handled) {
+        try {
+          await _controller.start();
+        } catch (_) {}
+      }
+    } catch (_) {
+      if (mounted) {
+        _showWarning('图片识别失败，请重试');
+        try {
+          await _controller.start();
+        } catch (_) {}
+      }
+    } finally {
+      if (mounted) setState(() => _analyzingImage = false);
+    }
+  }
+
   Future<void> _retryCamera() async {
     if (mounted) {
       setState(() => _cameraSlow = false);
@@ -138,6 +199,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                   error: error,
                   onRetry: _retryCamera,
                   onManual: () => Navigator.of(context).pop(),
+                  onGallery: _analyzingImage ? null : _pickFromGallery,
                 ),
                 overlayBuilder: (context, constraints) {
                   return IgnorePointer(
@@ -182,14 +244,27 @@ class _ScannerScreenState extends State<ScannerScreen>
                       const Spacer(),
                       ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 460),
-                        child: AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 220),
-                          child: _warning == null
-                              ? const _ScanHintPanel(key: ValueKey('hint'))
-                              : _ScanWarningPanel(
-                                  key: const ValueKey('warning'),
-                                  message: _warning!,
-                                ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              child: _warning == null
+                                  ? const _ScanHintPanel(key: ValueKey('hint'))
+                                  : _ScanWarningPanel(
+                                      key: const ValueKey('warning'),
+                                      message: _warning!,
+                                    ),
+                            ),
+                            const SizedBox(height: 10),
+                            SecondaryButton(
+                              label: _analyzingImage ? '正在识别图片…' : '从相册选择二维码',
+                              icon: Icons.photo_library_outlined,
+                              loading: _analyzingImage,
+                              height: 46,
+                              onPressed: _analyzingImage ? null : _pickFromGallery,
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -204,6 +279,7 @@ class _ScannerScreenState extends State<ScannerScreen>
                   icon: Icons.no_photography_outlined,
                   onRetry: _retryCamera,
                   onManual: () => Navigator.of(context).pop(),
+                  onGallery: _analyzingImage ? null : _pickFromGallery,
                 ),
             ],
           );
@@ -334,6 +410,7 @@ class _CameraErrorView extends StatelessWidget {
     this.icon,
     required this.onRetry,
     required this.onManual,
+    this.onGallery,
   });
 
   final MobileScannerException? error;
@@ -342,6 +419,7 @@ class _CameraErrorView extends StatelessWidget {
   final IconData? icon;
   final VoidCallback onRetry;
   final VoidCallback onManual;
+  final VoidCallback? onGallery;
 
   @override
   Widget build(BuildContext context) {
@@ -401,6 +479,14 @@ class _CameraErrorView extends StatelessWidget {
                     icon: Icons.refresh_rounded,
                     onPressed: onRetry,
                   ),
+                  if (onGallery != null) ...[
+                    const SizedBox(height: 12),
+                    SecondaryButton(
+                      label: '从相册选择二维码',
+                      icon: Icons.photo_library_outlined,
+                      onPressed: onGallery,
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   SecondaryButton(
                     label: '返回并手动输入',

@@ -12,6 +12,8 @@
     <!-- Camera for scanning the gateway OLED QR code. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Legacy gallery access for picking a QR image on Android 12 and lower. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
 
     <application
         android:label="TinyGate"

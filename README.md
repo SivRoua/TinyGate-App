@@ -6,7 +6,7 @@ TinyGate 网关的 Flutter 配网客户端（Android / iOS）：扫描网关 OLE
 
 ## 功能
 
-- **扫描配网码**：`mobile_scanner` 扫描 `tg://prov?v=1&gw=<gateway_id>&t=<token>`，支持手电筒、非法二维码提示、相机权限引导，也支持手动输入 / 粘贴配网码。
+- **扫描配网码**：`mobile_scanner` 扫描 `tg://prov?v=1&gw=<gateway_id>&t=<token>`，支持手电筒、非法二维码提示、相机权限引导；相机不可用或无法对准时可从**相册选择二维码图片**（走同一个 ML Kit 解码与 `_onDetect` 流程，等价于静态图/假相机）或手动输入 / 粘贴配网码。
 - **BLE 自动连接**：根据令牌前缀匹配 `TinyGate-xxxx` 广播（例如 `fe0b-43` → `TinyGate-fe0b`），校验 GATT 服务 `6f1a0001-...` 与三个特征，订阅状态通知。Android 使用 legacy scan 以兼容 ESP32-C6 的 legacy 广播；扫描不传原生 `ScanFilter`（避免部分机型丢弃 scan response 或 128-bit 服务 UUID），统一在 Dart 侧过滤，并在等待页显示附近扫描到的设备数量/名称方便排查。
 - **Wi-Fi 配网**：校验 SSID（1–32 字节）与密码（0 或 8–63 字节）后写入 `6f1a0002-...`，实时展示 `connecting / online / failed` 状态与网关 IP；成功后提示二维码已撤下。
 - **BLE 终端接入**：Wi-Fi 联网后解锁，选择传感器 / 控制器、输入 12 位十六进制地址与 `public` / `random` 类型，写入 `6f1a0004-...` 并展示网关回执（`connecting / failed / invalid`）。
@@ -55,7 +55,9 @@ flutter build apk --release # 输出 build/app/outputs/flutter-apk/app-release.a
 ## 依赖
 
 - [`universal_ble`](https://pub.dev/packages/universal_ble)（BSD-3-Clause）：跨平台 BLE 扫描 / 连接 / GATT。
-- [`mobile_scanner`](https://pub.dev/packages/mobile_scanner)（BSD-3-Clause）：二维码扫描。
+- [`mobile_scanner`](https://pub.dev/packages/mobile_scanner)（BSD-3-Clause）：二维码扫描与 `analyzeImage` 静态图解码。
+- [`image_picker`](https://pub.dev/packages/image_picker)（BSD-3-Clause）：从相册选择二维码图片。
+- [`permission_handler`](https://pub.dev/packages/permission_handler)（MIT）：Android ≤12 读取相册所需的存储权限请求。
 
 ## 验证状态
 
@@ -65,4 +67,5 @@ flutter build apk --release # 输出 build/app/outputs/flutter-apk/app-release.a
 - **OS105（Android 7.1.1 / API 25）实机**：手动输入配网码 → 自动发现并连接 `TinyGate-fe0b` → 发现服务 / MTU 185 / 订阅通知 → 写入 Wi-Fi 凭据 → 收到 `online` 与 IP `192.168.5.227` → 下发 `sensor AA:BB:CC:DD:EE:FF public` → 网关日志出现 `terminal write` 且 App 显示“指令已下发”
 - **PHK110（Android 16 / API 36）实机**：扫码识别二维码 → 自动连接 BLE 网关成功（修复原生扫描过滤后）
 - **Smartisan OS（OS105）注意**：系统有独立的「手机管理 → 权限管理 → 拍照和录像」开关，默认可能把应用设为「禁止」，即使 Android 运行时相机权限已允许也会报 `Camera disabled by policy`；需将 TinyGate 改为「始终允许」。相机 5 秒内未启动时 App 会显示权限排查提示和手动输入入口。
+- **相册静态图 / 假相机路径（OS105 实机）**：用当前网关二维码生成 PNG 放入相册，扫码页点「从相册选择二维码」→ ML Kit `analyzeImage` 识别出 `tg://prov?v=1&gw=tinygate-dev&t=fe0b-51` → 自动进入配网页并连接 `TinyGate-fe0b` 显示“BLE 已连接”。
 - 网关侧对应日志：`Wi-Fi credentials received (ssid 11 bytes)`、`wifi:connected with Reacher_net`、`Provisioning complete`、`terminal write: sensor AA:BB:CC:DD:EE:FF public`

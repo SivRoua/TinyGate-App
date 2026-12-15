@@ -13,6 +13,8 @@ dependencies:
   material_ui: ^1.14.0
   universal_ble: ^3.4.2
   mobile_scanner: ^7.5.1
+  image_picker: ^1.2.4
+  permission_handler: ^11.4.0
 
 dev_dependencies:
   flutter_test:
