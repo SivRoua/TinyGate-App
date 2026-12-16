@@ -121,7 +121,7 @@ class ManagedDevice {
   final List<ManagedEndpoint> endpoints;
 
   bool get isBle => deviceId.startsWith('ble_');
-  String get protocolLabel => isBle ? 'BLE 设备' : 'Zigbee 设备';
+  String get protocolLabel => isBle ? 'BLE 控制器' : 'Zigbee 设备';
 
   static ManagedDevice fromJson(Map<String, dynamic> json) {
     final rawEndpoints = json['endpoints'];
