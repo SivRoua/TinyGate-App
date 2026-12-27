@@ -42,6 +42,38 @@ class ManagementApi {
     required bool power,
     int timeoutMs = 5000,
   }) async {
+    return _postCommand(baseUrl, {
+      'device_id': deviceId,
+      'endpoint': endpoint,
+      'action': 'set_power',
+      'power': power,
+      'timeout_ms': timeoutMs,
+    });
+  }
+
+  Future<String?> sendSetBrightness({
+    required String baseUrl,
+    required String deviceId,
+    int endpoint = 1,
+    required int brightness,
+    int timeoutMs = 5000,
+  }) async {
+    if (brightness < 0 || brightness > 100) {
+      throw const ManagementApiException('亮度必须在 0 到 100 之间');
+    }
+    return _postCommand(baseUrl, {
+      'device_id': deviceId,
+      'endpoint': endpoint,
+      'action': 'set_brightness',
+      'brightness': brightness,
+      'timeout_ms': timeoutMs,
+    });
+  }
+
+  Future<String?> _postCommand(
+    String baseUrl,
+    Map<String, Object?> payload,
+  ) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 4)
       ..idleTimeout = const Duration(seconds: 2);
@@ -50,15 +82,7 @@ class ManagementApi {
           .postUrl(Uri.parse('$baseUrl/commands'))
           .timeout(const Duration(seconds: 5));
       request.headers.contentType = ContentType.json;
-      request.write(
-        jsonEncode({
-          'device_id': deviceId,
-          'endpoint': endpoint,
-          'action': 'set_power',
-          'power': power,
-          'timeout_ms': timeoutMs,
-        }),
-      );
+      request.write(jsonEncode(payload));
       final response = await request.close().timeout(
         const Duration(seconds: 6),
       );
@@ -87,9 +111,7 @@ class ManagementApi {
         .getUrl(Uri.parse(url))
         .timeout(const Duration(seconds: 5));
     request.headers.set(HttpHeaders.connectionHeader, 'close');
-    final response = await request.close().timeout(
-      const Duration(seconds: 6),
-    );
+    final response = await request.close().timeout(const Duration(seconds: 6));
     final body = await response.transform(utf8.decoder).join();
     if (response.statusCode != 200) {
       throw ManagementApiException(

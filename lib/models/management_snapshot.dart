@@ -60,6 +60,14 @@ class ManagedProperty {
 
   bool get isBool => value is bool;
 
+  int? get brightnessValue {
+    final current = value;
+    if (current is! num) return null;
+    final number = current.toDouble();
+    if (!number.isFinite || number < 0 || number > 100) return null;
+    return number.round();
+  }
+
   static ManagedProperty fromJson(String name, Map<String, dynamic> json) {
     return ManagedProperty(
       name: name,

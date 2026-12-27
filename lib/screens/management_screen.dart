@@ -13,17 +13,20 @@ import '../widgets/pill_badge.dart';
 
 /// LAN management page reached from the home-screen mDNS gateway list.
 class ManagementScreen extends StatefulWidget {
-  const ManagementScreen({super.key, required this.gateway});
+  const ManagementScreen({
+    super.key,
+    required this.gateway,
+    this.api = const ManagementApi(),
+  });
 
   final LanGateway gateway;
+  final ManagementApi api;
 
   @override
   State<ManagementScreen> createState() => _ManagementScreenState();
 }
 
 class _ManagementScreenState extends State<ManagementScreen> {
-  static const _api = ManagementApi();
-
   GatewayManagementSnapshot? _snapshot;
   String? _error;
   bool _loading = true;
@@ -56,7 +59,7 @@ class _ManagementScreenState extends State<ManagementScreen> {
       });
     }
     try {
-      final snapshot = await _api.fetchSnapshot(widget.gateway.baseUrl);
+      final snapshot = await widget.api.fetchSnapshot(widget.gateway.baseUrl);
       if (!mounted) return;
       setState(() {
         _snapshot = snapshot;
@@ -84,7 +87,7 @@ class _ManagementScreenState extends State<ManagementScreen> {
     if (parsedEndpoint == null) return;
     setState(() => _sendingCommand = true);
     try {
-      await _api.sendSetPower(
+      await widget.api.sendSetPower(
         baseUrl: widget.gateway.baseUrl,
         deviceId: device.deviceId,
         endpoint: parsedEndpoint,
@@ -102,6 +105,39 @@ class _ManagementScreenState extends State<ManagementScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted) setState(() => _sendingCommand = false);
+    }
+  }
+
+  Future<bool> _sendBrightness({
+    required ManagedDevice device,
+    required ManagedEndpoint endpoint,
+    required int brightness,
+  }) async {
+    if (_sendingCommand || !device.online) return false;
+    final parsedEndpoint = int.tryParse(endpoint.endpoint);
+    if (parsedEndpoint == null) return false;
+    setState(() => _sendingCommand = true);
+    try {
+      await widget.api.sendSetBrightness(
+        baseUrl: widget.gateway.baseUrl,
+        deviceId: device.deviceId,
+        endpoint: parsedEndpoint,
+        brightness: brightness,
+      );
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('亮度指令已下发')));
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      await _load(silent: true);
+      return true;
+    } on ManagementApiException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
+      }
+      return false;
     } finally {
       if (mounted) setState(() => _sendingCommand = false);
     }
@@ -279,6 +315,11 @@ class _ManagementScreenState extends State<ManagementScreen> {
                   _DeviceCard(
                     device: devices[index],
                     busy: _sendingCommand,
+                    onSetBrightness: (endpoint, value) => _sendBrightness(
+                      device: devices[index],
+                      endpoint: endpoint,
+                      brightness: value,
+                    ),
                     onTogglePower: (endpoint, value) => unawaited(
                       _sendPower(
                         device: devices[index],
@@ -501,11 +542,14 @@ class _DeviceCard extends StatelessWidget {
   const _DeviceCard({
     required this.device,
     required this.busy,
+    required this.onSetBrightness,
     required this.onTogglePower,
   });
 
   final ManagedDevice device;
   final bool busy;
+  final Future<bool> Function(ManagedEndpoint endpoint, int value)
+  onSetBrightness;
   final void Function(ManagedEndpoint endpoint, bool value) onTogglePower;
 
   @override
@@ -591,6 +635,9 @@ class _DeviceCard extends StatelessWidget {
                   property: endpoint.properties[index],
                   endpoint: endpoint,
                   busy: busy,
+                  deviceIsBle: device.isBle,
+                  online: device.online,
+                  onSetBrightness: onSetBrightness,
                   onTogglePower: onTogglePower,
                 ),
                 if (index != endpoint.properties.length - 1)
@@ -609,12 +656,19 @@ class _PropertyRow extends StatelessWidget {
     required this.property,
     required this.endpoint,
     required this.busy,
+    required this.deviceIsBle,
+    required this.online,
+    required this.onSetBrightness,
     required this.onTogglePower,
   });
 
   final ManagedProperty property;
   final ManagedEndpoint endpoint;
   final bool busy;
+  final bool deviceIsBle;
+  final bool online;
+  final Future<bool> Function(ManagedEndpoint endpoint, int value)
+  onSetBrightness;
   final void Function(ManagedEndpoint endpoint, bool value) onTogglePower;
 
   IconData _iconFor(String name) {
@@ -633,6 +687,22 @@ class _PropertyRow extends StatelessWidget {
     final unit = property.displayUnit.trim().isNotEmpty
         ? property.displayUnit.trim()
         : property.unit;
+    if (deviceIsBle &&
+        property.name == 'brightness' &&
+        property.brightnessValue != null) {
+      return SoftPanel(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+        child: _LanBrightnessControl(
+          label: property.label,
+          propertyName: property.name,
+          unit: unit,
+          value: property.brightnessValue!,
+          busy: busy,
+          online: online,
+          onChanged: (value) => onSetBrightness(endpoint, value),
+        ),
+      );
+    }
     return SoftPanel(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
       child: Row(
@@ -705,6 +775,117 @@ class _PropertyRow extends StatelessWidget {
             ),
         ],
       ),
+    );
+  }
+}
+
+class _LanBrightnessControl extends StatefulWidget {
+  const _LanBrightnessControl({
+    required this.label,
+    required this.propertyName,
+    required this.unit,
+    required this.value,
+    required this.busy,
+    required this.online,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String propertyName;
+  final String unit;
+  final int value;
+  final bool busy;
+  final bool online;
+  final Future<bool> Function(int value) onChanged;
+
+  @override
+  State<_LanBrightnessControl> createState() => _LanBrightnessControlState();
+}
+
+class _LanBrightnessControlState extends State<_LanBrightnessControl> {
+  double? _dragValue;
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(covariant _LanBrightnessControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_dragging &&
+        (oldWidget.value != widget.value ||
+            (oldWidget.busy && !widget.busy) ||
+            !widget.online)) {
+      _dragValue = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final displayValue = (_dragValue ?? widget.value.toDouble()).round();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.brightness_6_rounded,
+              size: 16,
+              color: AppColors.accentBright,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.label, style: AppTypography.label),
+                  Text(
+                    '${widget.propertyName} · ${widget.unit.isEmpty ? '%' : widget.unit}',
+                    style: AppTypography.caption.copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              '$displayValue%',
+              style: AppTypography.monoText(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppColors.accentBright,
+              ),
+            ),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            activeTrackColor: AppColors.accentBright,
+            inactiveTrackColor: Colors.white.withValues(alpha: 0.12),
+            thumbColor: AppColors.accentBright,
+            overlayColor: AppColors.accent.withValues(alpha: 0.16),
+            trackHeight: 3,
+          ),
+          child: Slider(
+            value: (_dragValue ?? widget.value.toDouble()).clamp(0, 100),
+            min: 0,
+            max: 100,
+            divisions: 100,
+            onChangeStart: widget.busy || !widget.online
+                ? null
+                : (_) => _dragging = true,
+            onChanged: widget.busy || !widget.online
+                ? null
+                : (next) => setState(() {
+                    _dragging = true;
+                    _dragValue = next;
+                  }),
+            onChangeEnd: widget.busy || !widget.online
+                ? null
+                : (next) async {
+                    _dragging = false;
+                    final ok = await widget.onChanged(next.round());
+                    if (mounted && !ok) setState(() => _dragValue = null);
+                  },
+          ),
+        ),
+        if (!widget.online) Text('设备离线，暂不可调光', style: AppTypography.caption),
+      ],
     );
   }
 }
