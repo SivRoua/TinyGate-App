@@ -9,6 +9,7 @@ import 'package:tiny_gate_app/models/lan_gateway.dart';
 import 'package:tiny_gate_app/models/management_snapshot.dart';
 import 'package:tiny_gate_app/screens/home_screen.dart';
 import 'package:tiny_gate_app/screens/management_screen.dart';
+import 'package:tiny_gate_app/services/app_settings.dart';
 import 'package:tiny_gate_app/services/management_api.dart';
 
 void main() {
@@ -349,24 +350,53 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  test('AppSettings.normalizeCloudUrl validates and normalizes URLs', () {
+    expect(
+      AppSettings.normalizeCloudUrl('192.168.5.11:8000/'),
+      'http://192.168.5.11:8000',
+    );
+    expect(
+      AppSettings.normalizeCloudUrl(' https://example.com:8443/ '),
+      'https://example.com:8443',
+    );
+    expect(AppSettings.normalizeCloudUrl(''), isNull);
+    expect(AppSettings.normalizeCloudUrl('ftp://192.168.5.11'), isNull);
+  });
+
   testWidgets(
-    'Home dashboard renders and controls devices, and add sheet opens',
+    'Scheme A defaults to Cloud mode with zero LAN polling, and switches cleanly to LAN',
     (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final api = _FakeManagementApi(_snapshot());
+      var renderedCloudUrl = '';
       await tester.pumpWidget(
         MaterialApp(
           home: HomeScreen(
             api: api,
             initialGateways: const [_gateway],
             disableDiscovery: true,
+            loadPersistedSettings: false,
+            initialCloudUrl: AppSettings.stagingCloudUrl,
+            cloudViewBuilder: (_, url, _, _, _) {
+              renderedCloudUrl = url;
+              return Center(child: Text('CLOUD:$url'));
+            },
           ),
         ),
       );
       await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      expect(renderedCloudUrl, AppSettings.stagingCloudUrl);
+      expect(find.text('CLOUD:http://192.168.5.11:8000'), findsOneWidget);
+      expect(api.fetchCalls, 0);
+
+      // Switch to LAN fallback mode -> loads & controls devices
+      await tester.tap(find.text('局域网'));
       await tester.pump();
+      await tester.pump();
+      expect(api.fetchCalls, greaterThan(0));
       expect(find.text('我的设备'), findsOneWidget);
       expect(find.text('ble_3cdc75723ee6'), findsOneWidget);
       expect(find.byType(Slider), findsOneWidget);
@@ -376,12 +406,14 @@ void main() {
       await tester.pump();
       expect(api.brightnessCalls, isNotEmpty);
 
+      // Open '+' add/settings sheet
       await tester.tap(find.byTooltip('添加网关或配网'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('扫描二维码配网'), findsOneWidget);
       expect(find.text('手动输入配网码'), findsOneWidget);
       expect(find.text('输入网关 IP 直连'), findsOneWidget);
+      expect(find.text('设置云端控制台地址'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -458,10 +490,13 @@ class _FakeManagementApi extends ManagementApi {
   _FakeManagementApi(this.snapshot);
   GatewayManagementSnapshot snapshot;
   final brightnessCalls = <int>[];
+  int fetchCalls = 0;
 
   @override
-  Future<GatewayManagementSnapshot> fetchSnapshot(String baseUrl) async =>
-      snapshot;
+  Future<GatewayManagementSnapshot> fetchSnapshot(String baseUrl) async {
+    fetchCalls++;
+    return snapshot;
+  }
 
   @override
   Future<String?> sendSetBrightness({

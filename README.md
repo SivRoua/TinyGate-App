@@ -85,3 +85,14 @@ Android 权限还包含 `INTERNET`、`ACCESS_NETWORK_STATE`、`CHANGE_WIFI_MULTI
 - **相册静态图 / 假相机路径（OS105 实机）**：用当前网关二维码生成 PNG 放入相册，扫码页点「从相册选择二维码」→ ML Kit `analyzeImage` 识别出 `tg://prov?v=1&gw=tinygate-dev&t=fe0b-51` → 自动进入配网页并连接 `TinyGate-fe0b` 显示“BLE 已连接”。
 - **局域网 mDNS 发现与管理（OS105 Android 7.1.1 实机）**：首页自动发现 `TinyGate-fe0b`（`192.168.5.227:8080`）；设备控制卡直接展示在首页，网关卡进入管理页查看 IP/端口/固件 `v0.1.0`/Zigbee 状态/启动计数。管理页与首页每 3 秒刷新。
 - 网关侧对应日志：`Wi-Fi credentials received (ssid 11 bytes)`、`wifi:connected with Reacher_net`、`Provisioning complete`、`BLE provisioning: terminal write received` / `BLE terminal scan complete` / `BLE terminal connected`（主机冒烟脚本见 TinyGate `tools/ble_terminal_scan_test.py`）
+
+## 2026-12-27 更新说明（方案 A 轻量化重构与局域网增强）
+
+- **方案 A 轻量化架构（云端主控 + 按需局域网回退）**：
+  - 首页顶部提供 `云端 | 局域网` 分段切换，默认进入云端控制台（Android 系统 WebView，零后台 mDNS/轮询开销），切至局域网模式时才按需启动 mDNS 发现与 3 秒轮询，切回云端即停止。
+  - 新增 `lib/services/app_settings.dart`（`shared_preferences` 持久化云端地址，内置正式云端 `39.107.159.76:8000` 与暂存云预设）与 `lib/widgets/cloud_console_view.dart`。
+  - 右上角 `+` 菜单统一收纳：扫码配网、手动配网码、局域网 IP 直连、云端地址设置。
+- **局域网管理页增强**：
+  - `GatewayInfo` 兼容解析 `/api/v1/info` 新增字段：云端 MQTT 连接状态、掉电保持状态、SoC 芯片温度、可用堆内存。
+  - 网关管理页新增 **「开放 Zigbee 入网 (60s)」** 按钮（调用 `POST /api/v1/zigbee/permit_join`）。
+- **精简构建**：支持 `flutter build apk --release --split-per-abi --target-platform android-arm64`，体积约 25.9 MB；`flutter analyze` 0 告警，单元测试 26/26 通过。
