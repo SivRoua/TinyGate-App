@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nsd/nsd.dart' as nsd;
 import 'package:tiny_gate_app/models/lan_gateway.dart';
 import 'package:tiny_gate_app/models/management_snapshot.dart';
+import 'package:tiny_gate_app/screens/home_screen.dart';
 import 'package:tiny_gate_app/screens/management_screen.dart';
 import 'package:tiny_gate_app/services/management_api.dart';
 
@@ -160,10 +161,16 @@ void main() {
     () => HttpOverrides.runWithHttpOverrides(() async {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final requests = <Map<String, dynamic>>[];
+      final contentLengths = <int>[];
+      final transferEncodings = <String?>[];
       final statuses = <int>[202, 202, 422, 400];
       final serverDone = server.listen((request) async {
         final body = await utf8.decoder.bind(request).join();
         requests.add(jsonDecode(body) as Map<String, dynamic>);
+        contentLengths.add(request.contentLength);
+        transferEncodings.add(
+          request.headers.value(HttpHeaders.transferEncodingHeader),
+        );
         final status = statuses.removeAt(0);
         request.response.statusCode = status;
         request.response.headers.contentType = ContentType.json;
@@ -258,6 +265,16 @@ void main() {
         'power': true,
         'timeout_ms': 5000,
       });
+      for (var index = 0; index < 2; index++) {
+        expect(
+          contentLengths[index],
+          utf8.encode(jsonEncode(requests[index])).length,
+        );
+        expect(
+          transferEncodings[index]?.toLowerCase(),
+          isNot(contains('chunked')),
+        );
+      }
     }, _RealHttpOverrides()),
   );
 
@@ -305,6 +322,69 @@ void main() {
     expect(find.textContaining('22.5'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('BLE quick toggle sends off and restores the previous level', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final api = _FakeManagementApi(_snapshot());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ManagementScreen(gateway: _gateway, api: api),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pump();
+    expect(api.brightnessCalls, contains(0));
+    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pump();
+    await tester.tap(find.byTooltip('恢复亮度'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 750));
+    await tester.pump();
+    expect(api.brightnessCalls, contains(42));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Home dashboard renders and controls devices, and add sheet opens',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final api = _FakeManagementApi(_snapshot());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomeScreen(
+            api: api,
+            initialGateways: const [_gateway],
+            disableDiscovery: true,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('我的设备'), findsOneWidget);
+      expect(find.text('ble_3cdc75723ee6'), findsOneWidget);
+      expect(find.byType(Slider), findsOneWidget);
+      await tester.drag(find.byType(Slider), const Offset(40, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 750));
+      await tester.pump();
+      expect(api.brightnessCalls, isNotEmpty);
+
+      await tester.tap(find.byTooltip('添加网关或配网'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('扫描二维码配网'), findsOneWidget);
+      expect(find.text('手动输入配网码'), findsOneWidget);
+      expect(find.text('输入网关 IP 直连'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 const _gateway = LanGateway(
@@ -318,58 +398,61 @@ const _gateway = LanGateway(
   instanceName: 'TinyGate',
 );
 
-GatewayManagementSnapshot _snapshot({bool bleOnline = true, bool ble = true}) =>
-    GatewayManagementSnapshot.fromJson(
-      {
-        'gateway_id': 'tinygate-test',
-        'hostname': 'tinygate',
-        'instance_name': 'TinyGate',
-        'firmware': '0.1.0',
-        'boot_id': 'boot',
-        'wifi_connected': true,
-        'ip': '127.0.0.1',
-        'port': 8080,
-        'zigbee_ready': true,
-      },
-      {
-        'devices': [
-          if (ble)
-            {
-              'device_id': 'ble_3cdc75723ee6',
-              'online': bleOnline,
-              'endpoints': {
-                '1': {
-                  'properties': {
-                    'brightness': {
-                      'value': 42,
-                      'unit': '%',
-                      'label': '亮度',
-                      'display_unit': '%',
-                    },
-                  },
-                },
-              },
-            }
-          else
-            {
-              'device_id': 'zb_sensor',
-              'online': true,
-              'endpoints': {
-                '1': {
-                  'properties': {
-                    'temperature': {
-                      'value': 22.5,
-                      'unit': 'degC',
-                      'label': '温度',
-                      'display_unit': ' C',
-                    },
-                  },
+GatewayManagementSnapshot _snapshot({
+  bool bleOnline = true,
+  bool ble = true,
+  int brightness = 42,
+}) => GatewayManagementSnapshot.fromJson(
+  {
+    'gateway_id': 'tinygate-test',
+    'hostname': 'tinygate',
+    'instance_name': 'TinyGate',
+    'firmware': '0.1.0',
+    'boot_id': 'boot',
+    'wifi_connected': true,
+    'ip': '127.0.0.1',
+    'port': 8080,
+    'zigbee_ready': true,
+  },
+  {
+    'devices': [
+      if (ble)
+        {
+          'device_id': 'ble_3cdc75723ee6',
+          'online': bleOnline,
+          'endpoints': {
+            '1': {
+              'properties': {
+                'brightness': {
+                  'value': brightness,
+                  'unit': '%',
+                  'label': '亮度',
+                  'display_unit': '%',
                 },
               },
             },
-        ],
-      },
-    );
+          },
+        }
+      else
+        {
+          'device_id': 'zb_sensor',
+          'online': true,
+          'endpoints': {
+            '1': {
+              'properties': {
+                'temperature': {
+                  'value': 22.5,
+                  'unit': 'degC',
+                  'label': '温度',
+                  'display_unit': ' C',
+                },
+              },
+            },
+          },
+        },
+    ],
+  },
+);
 
 class _FakeManagementApi extends ManagementApi {
   _FakeManagementApi(this.snapshot);
@@ -389,6 +472,7 @@ class _FakeManagementApi extends ManagementApi {
     int timeoutMs = 5000,
   }) async {
     brightnessCalls.add(brightness);
+    snapshot = _snapshot(brightness: brightness);
     return 'lan-fake';
   }
 }

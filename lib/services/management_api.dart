@@ -81,8 +81,11 @@ class ManagementApi {
       final request = await client
           .postUrl(Uri.parse('$baseUrl/commands'))
           .timeout(const Duration(seconds: 5));
+      final bytes = utf8.encode(jsonEncode(payload));
+      request.headers.set(HttpHeaders.connectionHeader, 'close');
       request.headers.contentType = ContentType.json;
-      request.write(jsonEncode(payload));
+      request.contentLength = bytes.length;
+      request.add(bytes);
       final response = await request.close().timeout(
         const Duration(seconds: 6),
       );
